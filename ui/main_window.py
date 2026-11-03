@@ -1,0 +1,605 @@
+import math
+import os
+
+from PySide6.QtCore import Qt, QRectF, QPointF, QTimer, QThread, Signal
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QLinearGradient,
+    QPainter,
+    QPen,
+)
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QPushButton,
+    QSystemTrayIcon,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.config import Config
+from core.player import Player
+from core.search import get_lyric
+from core.downloader import download_song
+from ui.appicon import make_app_icon
+from ui.lyric_window import LyricWindow
+from ui.library_window import LibraryWindow
+from ui.search_dialog import SearchDialog
+
+
+class _DLThread(QThread):
+    """下载线程（模块级定义，避免每次下载重复创建类）。"""
+
+    done = Signal(str)
+
+    def __init__(self, item):
+        super().__init__()
+        self._item = item
+
+    def run(self):
+        path = download_song(self._item)
+        self.done.emit(path)
+
+
+class MainWindow(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("main")
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setFixedSize(200, 44)
+        self._drag_pos = None
+        self._press_pos = None
+        self._dragging = False
+
+        self.player = Player()
+        self.player.set_volume(Config.get("volume"))
+        self.player.set_play_mode(Config.get("play_mode", "sequence"))
+        self.player.position_changed.connect(self._on_pos)
+        self.player.duration_changed.connect(self._on_dur)
+        self.player.state_changed.connect(self._on_state)
+        self.player.ended.connect(self._on_ended)
+        self.player.error_occurred.connect(self._on_play_error)
+
+        self._lyric_window = LyricWindow(self.player)
+        self._library_window = LibraryWindow()
+        self._library_window.play_requested.connect(self._on_library_play)
+
+        self._build_ui()
+        self._build_tray()
+        self._apply_style()
+
+        if Config.get("stay_on_top"):
+            self.set_on_top(True)
+
+        self._edge_hidden = False
+        self._hidden_pos = None
+        self._restore_position()
+        self._install_drag_filter()
+
+        # 霓虹边框呼吸动画
+        self._glow_phase = 0.0
+        self._glow_timer = QTimer(self)
+        self._glow_timer.timeout.connect(self._pulse_glow)
+        self._glow_timer.start(60)
+
+        if Config.get("lyric_visible"):
+            self._lyric_window.show()
+
+        self._scroll_text = "准备就绪"
+        self._scroll_offset = 0
+        self._scroll_timer = QTimer(self)
+        self._scroll_timer.timeout.connect(self._scroll_title)
+        self._scroll_timer.start(250)
+
+        last_file = self.player.restore_state()
+        if last_file:
+            self._scroll_text = os.path.splitext(os.path.basename(last_file))[0]
+            self._load_lyric(last_file)
+
+    def _build_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 3, 6, 3)
+        layout.setSpacing(2)
+
+        row1 = QHBoxLayout()
+        row1.setSpacing(4)
+        self._title_label = QLabel("🎵 准备就绪")
+        self._title_label.setStyleSheet("font-size: 10px;")
+        self._title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        row1.addWidget(self._title_label, 1)
+
+        self._time_label = QLabel("0:00")
+        self._time_label.setStyleSheet("font-size: 10px; color: #a6adc8;")
+        self._time_label.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._time_label.setToolTip("点击切换正/倒计时")
+        self._time_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        self._time_label.setFixedWidth(50)  # 可容纳 -102:34
+        row1.addWidget(self._time_label)
+        layout.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        row2.setSpacing(3)
+        for icon, tip, slot in (
+            ("⏮", "上一首", self.player.prev),
+            ("▶", "播放 / 暂停", self._toggle_play),
+            ("⏭", "下一首", self.player.next),
+            ("📚", "打开曲库", self._show_library),
+            ("⬇", "搜索下载歌曲", self._show_search),
+        ):
+            btn = QPushButton(icon)
+            btn.setFixedSize(32, 18)
+            btn.setStyleSheet("font-size: 10px;")
+            btn.setToolTip(tip)
+            btn.clicked.connect(slot)
+            if icon == "▶":
+                self._btn_play = btn
+            row2.addWidget(btn)
+        layout.addLayout(row2)
+
+    def _build_tray(self):
+        self._tray = QSystemTrayIcon(self)
+        self._tray.setIcon(make_app_icon(64))
+        self._tray.setToolTip("Az-Player-J")
+        self._tray.activated.connect(self._on_tray_activated)
+        self._tray.show()
+
+    def _apply_style(self):
+        self.setStyleSheet("""
+QLabel { color: #cdd6f4; }
+QPushButton { background: rgba(49, 50, 68, 0.7); color: #cdd6f4; border: none; border-radius: 4px; }
+QPushButton:hover { background: rgba(69, 71, 90, 0.9); }
+QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
+""")
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        radius = 10
+        if self._edge_hidden:
+            body = QColor(137, 180, 250, 200)
+        else:
+            opacity = Config.get("window_opacity", 0.82)
+            body = QColor(30, 30, 46, int(opacity * 255))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(body)
+        painter.drawRoundedRect(self.rect(), radius, radius)
+
+        # 科技感霓虹渐变外边框（呼吸发光）
+        if not self._edge_hidden and Config.get("neon_border", True):
+            alpha = 140 + int(80 * (0.5 + 0.5 * math.sin(self._glow_phase)))
+            grad = QLinearGradient(0, 0, w, h)
+            for pos, r, g, b in (
+                (0.0, 0, 229, 255),     # 青
+                (0.35, 59, 130, 246),   # 蓝
+                (0.7, 168, 85, 247),    # 紫
+                (1.0, 0, 229, 255),     # 青
+            ):
+                c = QColor(r, g, b)
+                c.setAlpha(alpha)
+                grad.setColorAt(pos, c)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QBrush(grad), 2))
+            painter.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), radius, radius)
+
+            # 内圈细描边
+            painter.setPen(QPen(QColor(0, 229, 255, int(alpha * 0.4)), 1))
+            painter.drawRoundedRect(QRectF(3.5, 3.5, w - 7, h - 7), radius - 2, radius - 2)
+
+            # 右上角高光点
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(0, 229, 255, min(255, alpha + 70)))
+            painter.drawEllipse(QPointF(w - 4, 3), 2.0, 2.0)
+
+    def _pulse_glow(self):
+        if self.isVisible():
+            self._glow_phase += 0.07
+            self.update()
+
+    # ─── 播放控制 ───
+
+    def _toggle_play(self):
+        if self.player.is_playing():
+            self.player.pause()
+        else:
+            self.player.play()
+
+    def _on_state(self, state):
+        self._btn_play.setText("⏸" if state == "playing" else "▶")
+
+    def _on_pos(self, pos):
+        dur = self.player.duration()
+        if Config.get("countdown_mode") and dur > 0:
+            remain = max(0, dur - pos)
+            self._time_label.setText(f"-{remain // 60000}:{(remain % 60000) // 1000:02d}")
+        else:
+            self._time_label.setText(f"{pos // 60000}:{(pos % 60000) // 1000:02d}")
+
+    def _on_dur(self, dur):
+        self._on_pos(self.player.position())
+
+    def _on_ended(self):
+        if not self.player.next():
+            self._btn_play.setText("▶")
+
+    def play_file(self, path, title=""):
+        self.player.play_file(path)
+        name = title or os.path.splitext(os.path.basename(path))[0]
+        self._scroll_text = name
+        self._scroll_offset = 0
+        self._load_lyric(path)
+        self._record_recent(path, name)
+
+    def _record_recent(self, path, title):
+        """记录最近播放（去重，最多 30 条）。"""
+        recents = [r for r in Config.get("recent_played", []) if r.get("path") != path]
+        recents.insert(0, {"path": path, "title": title})
+        Config.set("recent_played", recents[:30])
+
+    def _on_play_error(self, msg):
+        self._set_title(f"❌ {msg}")
+        self._btn_play.setText("▶")
+        if self._tray.isVisible():
+            self._tray.showMessage("播放错误", msg, QSystemTrayIcon.MessageIcon.Warning, 3000)
+
+    def _load_lyric(self, path):
+        base = os.path.splitext(path)[0]
+        for ext in (".lrc", ".LRC"):
+            lrc_path = base + ext
+            if os.path.exists(lrc_path):
+                with open(lrc_path, "r", encoding="utf-8", errors="ignore") as f:
+                    self._lyric_window.set_lyric_text(f.read())
+                return
+        self._lyric_window.clear_lyric()
+
+    def _on_library_play(self, title, paths, index):
+        if paths and 0 <= index < len(paths):
+            self.player.set_playlist(paths, index, autoplay=False)
+            self.play_file(paths[index], title)
+
+    # ─── 横向滚动标题 ───
+
+    def _scroll_title(self):
+        text = self._scroll_text
+        if len(text) <= 18:
+            self._title_label.setText(f"🎵 {text}")
+            return
+        self._scroll_offset = (self._scroll_offset + 1) % (len(text) + 3)
+        scrolled = text[self._scroll_offset:] + "   " + text[:self._scroll_offset]
+        self._title_label.setText(f"🎵 {scrolled[:20]}")
+
+    def _set_title(self, text):
+        self._scroll_text = text
+        self._scroll_offset = 0
+
+    # ─── 窗口操作 ───
+
+    def set_on_top(self, on):
+        flags = self.windowFlags()
+        if on:
+            flags |= Qt.WindowType.WindowStaysOnTopHint
+        else:
+            flags &= ~Qt.WindowType.WindowStaysOnTopHint
+        self.setWindowFlags(flags)
+        self.show()
+        Config.set("stay_on_top", on)
+
+    def _show_library(self):
+        self._library_window.show()
+        self._library_window.raise_()
+
+    def _show_search(self):
+        dlg = SearchDialog()
+        if dlg.exec() and dlg.selected_item:
+            self._download(dlg.selected_item)
+
+    def _download(self, item):
+        self._set_title(f"⬇{item.get('title', '')}")
+        self._dl_thread = _DLThread(item)
+        self._dl_thread.done.connect(lambda p: self._on_dl_done(p, item))
+        self._dl_thread.start()
+
+    def _on_dl_done(self, path, item):
+        if path:
+            self._set_title(f"✅{item.get('title', '')}")
+            lrc = get_lyric(item)
+            if lrc:
+                base = os.path.splitext(path)[0]
+                with open(base + ".lrc", "w", encoding="utf-8") as f:
+                    f.write(lrc)
+        else:
+            self._set_title("❌下载失败")
+
+    def _on_tray_activated(self, reason):
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            if self.isVisible():
+                self.hide()
+            else:
+                self.show()
+                self.raise_()
+
+    # ─── 拖拽（区分点击与拖动） ───
+
+    def eventFilter(self, obj, event):
+        et = event.type()
+        if et == event.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            if obj == self._time_label:
+                self._toggle_countdown()
+                return True
+            self._press_pos = event.globalPosition().toPoint()
+            self._drag_pos = self._press_pos - self.pos()
+            self._dragging = False
+            return False  # 不吞事件，保留双击/tooltip 等行为；拖拽由窗口级处理
+        elif et == event.Type.MouseMove and self._drag_pos:
+            cur = event.globalPosition().toPoint()
+            if not self._dragging and (cur - self._press_pos).manhattanLength() > 4:
+                self._dragging = True
+            if self._dragging:
+                self.move(cur - self._drag_pos)
+                self._check_edge_hide()
+                return True
+            return False
+        elif et == event.Type.MouseButtonRelease:
+            was_dragging = self._dragging
+            self._drag_pos = None
+            self._dragging = False
+            if was_dragging:
+                self._check_edge_snap()
+                self._check_edge_hide_on_release()
+                self._save_position()
+                return True
+            return False
+        return False
+
+    def _install_drag_filter(self):
+        for child in self.findChildren(QWidget):
+            child.installEventFilter(self)
+
+    def _restore_position(self):
+        mx, my = Config.get("main_window_x"), Config.get("main_window_y")
+        if mx >= 0 and my >= 0:
+            self.move(mx, my)
+
+    def _save_position(self):
+        Config.set("main_window_x", self.x())
+        Config.set("main_window_y", self.y())
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_pos = event.globalPosition().toPoint()
+            self._drag_pos = self._press_pos - self.pos()
+            self._dragging = False
+
+    def mouseMoveEvent(self, event):
+        if self._drag_pos:
+            cur = event.globalPosition().toPoint()
+            if not self._dragging and (cur - self._press_pos).manhattanLength() > 4:
+                self._dragging = True
+            if self._dragging:
+                self.move(cur - self._drag_pos)
+                self._check_edge_hide()
+
+    def mouseReleaseEvent(self, event):
+        if self._dragging:
+            self._check_edge_snap()
+            self._check_edge_hide_on_release()
+            self._save_position()
+        self._drag_pos = None
+        self._dragging = False
+
+    # ─── 靠边自动隐藏/吸附 ───
+
+    def _check_edge_hide(self):
+        if not Config.get("edge_hide", False):
+            return
+        from PySide6.QtWidgets import QApplication
+        screen = QApplication.primaryScreen().geometry()
+        pos = self.pos()
+        if pos.x() <= -self.width() + 3:
+            self.move(-self.width() + 2, pos.y())
+            self._edge_hidden = True
+        elif pos.x() + self.width() >= screen.width() + self.width() - 3:
+            self.move(screen.width() - 2, pos.y())
+            self._edge_hidden = True
+        if pos.y() <= -self.height() + 3:
+            self.move(pos.x(), -self.height() + 2)
+            self._edge_hidden = True
+
+    def _check_edge_hide_on_release(self):
+        if not Config.get("edge_hide", False):
+            return
+        from PySide6.QtWidgets import QApplication
+        screen = QApplication.primaryScreen().geometry()
+        pos = self.pos()
+        threshold = 5
+        if pos.x() <= threshold:
+            self._hidden_pos = pos
+            self.move(-self.width() + 4, pos.y())
+            self._edge_hidden = True
+        elif pos.x() + self.width() >= screen.width() - threshold:
+            self._hidden_pos = pos
+            self.move(screen.width() - 4, pos.y())
+            self._edge_hidden = True
+        elif pos.y() <= threshold:
+            self._hidden_pos = pos
+            self.move(pos.x(), -self.height() + 4)
+            self._edge_hidden = True
+
+    def _check_edge_snap(self):
+        from PySide6.QtWidgets import QApplication
+        screen = QApplication.primaryScreen().geometry()
+        pos = self.pos()
+        nx, ny = pos.x(), pos.y()
+        if abs(pos.x()) < 20:
+            nx = 0
+        if abs(pos.x() + self.width() - screen.width()) < 20:
+            nx = screen.width() - self.width()
+        if abs(pos.y()) < 20:
+            ny = 0
+        if nx != pos.x() or ny != pos.y():
+            self.move(nx, ny)
+
+    def enterEvent(self, event):
+        if self._edge_hidden and self._hidden_pos is not None:
+            self.move(self._hidden_pos)
+            self._edge_hidden = False
+            self._hidden_pos = None
+        super().enterEvent(event)
+
+    # ─── 右键菜单 ───
+
+    def contextMenuEvent(self, event):
+        menu = QMenu(self)
+        menu.setStyleSheet("QMenu { background: #1e1e2e; color: #cdd6f4; border: 1px solid #45475a; } QMenu::item:selected { background: #45475a; }")
+
+        m_play = menu.addMenu("▶ 播放")
+        m_play.addAction("上一首", self.player.prev)
+        m_play.addAction("播放/暂停", self._toggle_play)
+        m_play.addAction("下一首", self.player.next)
+
+        recents = Config.get("recent_played", [])
+        m_recent = m_play.addMenu("🕘 最近播放")
+        if not recents:
+            m_recent.addAction("(暂无记录)").setEnabled(False)
+        else:
+            for r in recents[:10]:
+                act = m_recent.addAction(r.get("title", os.path.basename(r.get("path", ""))))
+                act.triggered.connect(lambda checked=False, p=r.get("path"): self._play_recent(p))
+
+        m_mode = m_play.addMenu("播放模式")
+        current_mode = Config.get("play_mode", "sequence")
+        for name, mode in (("单一循环", "single"), ("列表循环", "loop"), ("顺序播放", "sequence"), ("随机播放", "random")):
+            act = m_mode.addAction(name)
+            act.setCheckable(True)
+            act.setChecked(current_mode == mode)
+            act.triggered.connect(lambda checked=False, m=mode: self._set_play_mode(m))
+
+        m_view = menu.addMenu("👁 显示")
+        act_top = m_view.addAction("置顶", lambda: self.set_on_top(not Config.get("stay_on_top")))
+        act_top.setCheckable(True)
+        act_top.setChecked(Config.get("stay_on_top"))
+        act_neon = m_view.addAction("科技感边框", self._toggle_neon)
+        act_neon.setCheckable(True)
+        act_neon.setChecked(Config.get("neon_border", True))
+        m_view.addAction("隐藏到托盘", self.hide)
+        act_lyric = m_view.addAction("歌词窗口", self._toggle_lyric)
+        act_lyric.setCheckable(True)
+        act_lyric.setChecked(self._lyric_window.isVisible())
+        act_cd = m_view.addAction("倒计时", self._toggle_countdown)
+        act_cd.setCheckable(True)
+        act_cd.setChecked(Config.get("countdown_mode"))
+        act_edge = m_view.addAction("靠边自动隐藏", self._toggle_edge_hide)
+        act_edge.setCheckable(True)
+        act_edge.setChecked(Config.get("edge_hide", False))
+
+        m_opacity = m_view.addMenu("背景透明度")
+        current = Config.get("window_opacity", 0.82)
+        for name, val in (("透明", 0.3), ("半透明", 0.82), ("不透明", 1.0)):
+            act = m_opacity.addAction(name)
+            act.setCheckable(True)
+            act.setChecked(abs(current - val) < 0.01)
+            act.triggered.connect(lambda checked=False, v=val: self._set_window_opacity(v))
+
+        m_lib = menu.addMenu("📚 曲库")
+        m_lib.addAction("打开曲库", self._show_library)
+        m_lib.addAction("设置曲库目录", self._set_library_dir)
+        m_lib.addAction("扫描曲库", self._library_window._scan)
+
+        menu.addAction("🔍 搜索下载", self._show_search)
+
+        m_set = menu.addMenu("⚙ 设置")
+        m_set.addAction("下载目录", self._set_download_dir)
+        m_set.addAction("音量", self._show_volume_slider)
+
+        menu.addSeparator()
+        menu.addAction("退出", self._quit)
+        menu.exec(event.globalPos())
+
+    def _play_recent(self, path):
+        if path and os.path.exists(path):
+            self.play_file(path)
+        else:
+            self._set_title("❌ 文件不存在")
+
+    def _toggle_lyric(self):
+        if self._lyric_window.isVisible():
+            self._lyric_window.hide()
+        else:
+            self._lyric_window.show()
+        Config.set("lyric_visible", self._lyric_window.isVisible())
+
+    def _toggle_countdown(self):
+        Config.set("countdown_mode", not Config.get("countdown_mode"))
+        self._on_pos(self.player.position())
+
+    def _set_play_mode(self, mode):
+        Config.set("play_mode", mode)
+        self.player.set_play_mode(mode)
+
+    def _toggle_edge_hide(self):
+        Config.set("edge_hide", not Config.get("edge_hide", False))
+
+    def _toggle_neon(self):
+        Config.set("neon_border", not Config.get("neon_border", True))
+        self.update()
+
+    def _set_window_opacity(self, val):
+        Config.set("window_opacity", val)
+        self._apply_style()
+
+    def _set_download_dir(self):
+        d = QFileDialog.getExistingDirectory(self, "下载目录", Config.get("download_dir"))
+        if d:
+            Config.set("download_dir", d)
+
+    def _set_library_dir(self):
+        d = QFileDialog.getExistingDirectory(self, "曲库目录", Config.get("library_dir"))
+        if d:
+            Config.set("library_dir", d)
+            self._library_window._dir_label.setText(d)
+
+    def _show_volume_slider(self):
+        from PySide6.QtWidgets import QSlider, QDialog, QVBoxLayout
+        dlg = QDialog(self)
+        dlg.setWindowTitle("音量")
+        dlg.setFixedWidth(200)
+        v = QVBoxLayout(dlg)
+        sl = QSlider(Qt.Orientation.Horizontal)
+        sl.setRange(0, 100)
+        sl.setValue(Config.get("volume"))
+        sl.valueChanged.connect(self._on_volume)
+        v.addWidget(sl)
+        dlg.exec()
+
+    def _on_volume(self, vol):
+        self.player.set_volume(vol)
+        Config.set("volume", vol)
+
+    def _quit(self):
+        self._save_position()
+        self.player.save_state()
+        Config.set("lyric_visible", self._lyric_window.isVisible())
+        Config.set("lyric_window_x", self._lyric_window.x())
+        Config.set("lyric_window_y", self._lyric_window.y())
+        self._lyric_window.close()
+        self._library_window.close()
+        self._tray.hide()
+        dl = getattr(self, "_dl_thread", None)
+        if dl is not None and dl.isRunning():
+            dl.wait(2000)  # 优雅等待下载线程收尾，不强制终止
+        Config.flush()  # 立即写盘，防止防抖丢失
+        from PySide6.QtWidgets import QApplication
+        QApplication.quit()
+
+    def closeEvent(self, event):
+        event.ignore()
+        self.hide()

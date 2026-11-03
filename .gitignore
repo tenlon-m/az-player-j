@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# IDE 内部目录
+.codeartsdoer/
+.codebuddy/
+
+# PyInstaller 构建产物
+build/
+build2/
+dist/
+dist2/
+*.spec
+
+# 运行时生成的本地配置（含会话信息，不上传）
+config.json
+
+# 本地笔记
+简版提示词.txt

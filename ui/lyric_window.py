@@ -1,0 +1,235 @@
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics
+from PySide6.QtWidgets import QMenu, QLabel, QVBoxLayout, QWidget
+
+from core.config import Config
+from core.lyric import Lyric
+
+
+class LyricWindow(QWidget):
+    def __init__(self, player):
+        super().__init__()
+        self._player = player
+        self._lyric = Lyric()
+        self._lines = []
+        flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
+        if Config.get("lyric_stay_on_top"):
+            flags |= Qt.WindowType.WindowStaysOnTopHint
+        self.setWindowFlags(flags)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setFixedWidth(600)
+        self.setFixedHeight(80)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 5, 10, 5)
+
+        self._prev_label = QLabel("")
+        self._prev_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._curr_label = QLabel("")
+        self._curr_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._next_label = QLabel("")
+        self._next_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        layout.addWidget(self._prev_label)
+        layout.addWidget(self._curr_label)
+        layout.addWidget(self._next_label)
+
+        self._apply_style()
+        # 仅由播放进度信号驱动刷新，避免定时器双驱动重复计算
+        self._player.position_changed.connect(self._on_pos_changed)
+
+        lx, ly = Config.get("lyric_window_x"), Config.get("lyric_window_y")
+        if lx >= 0 and ly >= 0:
+            self.move(lx, ly)
+
+        self._drag_pos = None
+        self._install_drag_filter()
+
+    def _apply_style(self):
+        opacity = Config.get("lyric_opacity")
+        bg = Config.get("lyric_bg_color")
+        color = Config.get("lyric_color")
+        hl = Config.get("lyric_highlight_color")
+        size = Config.get("lyric_font_size")
+        family = Config.get("lyric_font_family")
+        lines = Config.get("lyric_lines", 3)
+        self.setWindowOpacity(float(opacity))
+        font = QFont(family, size)
+        self._prev_label.setFont(font)
+        self._curr_label.setFont(QFont(family, size + 2))
+        self._next_label.setFont(font)
+        self.setStyleSheet(f"background-color: {bg}; border-radius: 8px;")
+        self._prev_label.setStyleSheet(f"color: {color};")
+        self._curr_label.setStyleSheet(f"color: {hl}; font-weight: bold;")
+        self._next_label.setStyleSheet(f"color: {color};")
+        self._prev_label.setVisible(lines >= 3)
+        self._next_label.setVisible(lines >= 2)
+        fm = QFontMetrics(QFont(family, size + 2))
+        line_h = fm.height() + 4
+        self.setFixedHeight(line_h * lines + 10)
+
+    def _on_pos_changed(self, _pos):
+        self._update()
+
+    def set_lyric_text(self, text):
+        self._lyric.parse(text)
+        self._update()
+
+    def clear_lyric(self):
+        self._lyric = Lyric()
+        self._prev_label.setText("")
+        self._curr_label.setText("")
+        self._next_label.setText("")
+
+    def _update(self):
+        if self._lyric.is_empty():
+            return
+        ms = self._player.position()
+        idx = self._lyric.at_time(ms)
+        if idx < 0:
+            return
+        self._curr_label.setText(self._lyric.lines[idx][1])
+        self._prev_label.setText(self._lyric.lines[idx - 1][1] if idx > 0 else "")
+        self._next_label.setText(
+            self._lyric.lines[idx + 1][1] if idx + 1 < len(self._lyric.lines) else ""
+        )
+
+    def contextMenuEvent(self, event):
+        menu = QMenu(self)
+        menu.setStyleSheet(
+            "QMenu { background: #1e1e2e; color: #cdd6f4; border: 1px solid #45475a; }"
+            "QMenu::item:selected { background: #45475a; }"
+        )
+
+        act_hide = menu.addAction("隐藏歌词窗口")
+        act_hide.triggered.connect(self.hide)
+
+        menu.addSeparator()
+
+        m_lines = menu.addMenu("显示行数")
+        current_lines = Config.get("lyric_lines", 3)
+        for name, ln in (("1行", 1), ("2行", 2), ("3行", 3)):
+            act = m_lines.addAction(name)
+            act.setCheckable(True)
+            act.setChecked(current_lines == ln)
+            act.triggered.connect(lambda _, l=ln: self._set_lines(l))
+
+        m_opacity = menu.addMenu("透明度")
+        current_opacity = Config.get("lyric_opacity")
+        for val in (30, 50, 70, 85, 100):
+            act = m_opacity.addAction(f"{val}%")
+            act.setCheckable(True)
+            act.setChecked(abs(current_opacity - val / 100.0) < 0.01)
+            act.triggered.connect(lambda _, v=val: self._set_opacity(v))
+
+        m_font = menu.addMenu("字体大小")
+        current_size = Config.get("lyric_font_size")
+        for sz in (9, 10, 12, 14, 16, 18, 20, 24, 28):
+            act = m_font.addAction(f"{sz}px")
+            act.setCheckable(True)
+            act.setChecked(current_size == sz)
+            act.triggered.connect(lambda _, s=sz: self._set_font_size(s))
+
+        m_color = menu.addMenu("高亮颜色")
+        current_hl = Config.get("lyric_highlight_color")
+        for name, color in (("白色", "#FFFFFF"), ("金色", "#FFD700"),
+                             ("青色", "#00FFFF"), ("绿色", "#00FF00"),
+                             ("粉色", "#FF69B4")):
+            act = m_color.addAction(name)
+            act.setCheckable(True)
+            act.setChecked(current_hl == color)
+            act.triggered.connect(lambda _, c=color: self._set_color(c))
+
+        m_normal = menu.addMenu("普通颜色")
+        current_color = Config.get("lyric_color")
+        for name, color in (("白色", "#FFFFFF"), ("灰色", "#a6adc8"),
+                             ("青色", "#00FFFF"), ("绿色", "#00FF00"),
+                             ("粉色", "#FF69B4")):
+            act = m_normal.addAction(name)
+            act.setCheckable(True)
+            act.setChecked(current_color == color)
+            act.triggered.connect(lambda _, c=color: self._set_normal_color(c))
+
+        m_bg = menu.addMenu("背景颜色")
+        current_bg = Config.get("lyric_bg_color")
+        for name, color in (("黑色", "#000000"), ("深蓝", "#1e1e2e"),
+                             ("深灰", "#333333"), ("白色", "#FFFFFF")):
+            act = m_bg.addAction(name)
+            act.setCheckable(True)
+            act.setChecked(current_bg == color)
+            act.triggered.connect(lambda _, c=color: self._set_bg_color(c))
+
+        menu.addSeparator()
+        act_top = menu.addAction("始终置顶")
+        act_top.setCheckable(True)
+        act_top.setChecked(bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint))
+        act_top.toggled.connect(self._toggle_top)
+
+        menu.exec(event.globalPos())
+
+    def _set_lines(self, lines):
+        Config.set("lyric_lines", lines)
+        self._apply_style()
+
+    def _set_opacity(self, val):
+        Config.set("lyric_opacity", val / 100.0)
+        self.setWindowOpacity(val / 100.0)
+
+    def _set_font_size(self, sz):
+        Config.set("lyric_font_size", sz)
+        self._apply_style()
+
+    def _set_color(self, color):
+        Config.set("lyric_highlight_color", color)
+        self._apply_style()
+
+    def _set_normal_color(self, color):
+        Config.set("lyric_color", color)
+        self._apply_style()
+
+    def _set_bg_color(self, color):
+        Config.set("lyric_bg_color", color)
+        self._apply_style()
+
+    def _toggle_top(self, on):
+        flags = self.windowFlags()
+        if on:
+            flags |= Qt.WindowType.WindowStaysOnTopHint
+        else:
+            flags &= ~Qt.WindowType.WindowStaysOnTopHint
+        self.setWindowFlags(flags)
+        self.show()
+        Config.set("lyric_stay_on_top", on)
+
+    def _install_drag_filter(self):
+        for child in self.findChildren(QWidget):
+            child.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        et = event.type()
+        if et == event.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            self._drag_pos = event.globalPosition().toPoint() - self.pos()
+            return True
+        elif et == event.Type.MouseMove and self._drag_pos is not None:
+            self.move(event.globalPosition().toPoint() - self._drag_pos)
+            return True
+        elif et == event.Type.MouseButtonRelease and self._drag_pos is not None:
+            Config.set("lyric_window_x", self.x())
+            Config.set("lyric_window_y", self.y())
+            self._drag_pos = None
+            return True
+        return False
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_pos = event.globalPosition().toPoint() - self.pos()
+
+    def mouseMoveEvent(self, event):
+        if self._drag_pos is not None:
+            self.move(event.globalPosition().toPoint() - self._drag_pos)
+
+    def mouseReleaseEvent(self, event):
+        if self._drag_pos is not None:
+            Config.set("lyric_window_x", self.x())
+            Config.set("lyric_window_y", self.y())
+            self._drag_pos = None

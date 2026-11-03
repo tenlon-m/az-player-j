@@ -1,0 +1,104 @@
+import json
+import os
+
+_DEFAULTS = {
+    "download_dir": "",
+    "library_dir": "",
+    "volume": 70,
+    "stay_on_top": False,
+    "countdown_mode": False,
+    "edge_hide": False,
+    "main_window_x": -1,
+    "main_window_y": -1,
+    "lyric_window_x": -1,
+    "lyric_window_y": -1,
+    "lyric_opacity": 0.85,
+    "lyric_font_size": 18,
+    "lyric_font_family": "Microsoft YaHei",
+    "lyric_color": "#FFFFFF",
+    "lyric_highlight_color": "#FFD700",
+    "lyric_bg_color": "#000000",
+    "lyric_stay_on_top": True,
+    "lyric_visible": False,
+    "lyric_lines": 3,
+    "window_opacity": 0.82,
+    "neon_border": True,
+    "play_mode": "sequence",
+    "recent_played": [],
+    "library_songs": [],
+    "last_play_file": "",
+    "last_play_position": 0,
+    "library_window_x": -1,
+    "library_window_y": -1,
+    "qishui_sessionid": "",
+}
+
+
+class Config:
+    _path = None
+    _data = {}
+    _save_timer = None
+
+    @classmethod
+    def init(cls, app_dir):
+        cls._path = os.path.join(app_dir, "config.json")
+        if os.path.exists(cls._path):
+            try:
+                with open(cls._path, "r", encoding="utf-8") as f:
+                    cls._data = json.load(f)
+            except Exception:
+                cls._data = {}
+        for k, v in _DEFAULTS.items():
+            cls._data.setdefault(k, v)
+        if not cls._data.get("download_dir"):
+            cls._data["download_dir"] = os.path.join(
+                os.path.expanduser("~"), "Downloads", "AzPlayerJ"
+            )
+        if not cls._data.get("library_dir"):
+            cls._data["library_dir"] = cls._data["download_dir"]
+        cls.save()
+
+    @classmethod
+    def get(cls, key, default=None):
+        return cls._data.get(key, default if default is not None else _DEFAULTS.get(key))
+
+    @classmethod
+    def set(cls, key, value):
+        cls._data[key] = value
+        cls._schedule_save()
+
+    @classmethod
+    def _schedule_save(cls):
+        """防抖：500ms 内的多次修改合并为一次写盘（仅主线程调用时生效）。"""
+        from PySide6.QtCore import QCoreApplication
+
+        if QCoreApplication.instance() is None:
+            cls.save()
+            return
+        if cls._save_timer is None:
+            from PySide6.QtCore import QTimer
+
+            cls._save_timer = QTimer()
+            cls._save_timer.setSingleShot(True)
+            cls._save_timer.timeout.connect(cls.save)
+        cls._save_timer.start(500)
+
+    @classmethod
+    def flush(cls):
+        """立即写盘（退出前调用）。"""
+        if cls._save_timer is not None:
+            cls._save_timer.stop()
+        cls.save()
+
+    @classmethod
+    def save(cls):
+        if cls._path:
+            try:
+                with open(cls._path, "w", encoding="utf-8") as f:
+                    json.dump(cls._data, f, ensure_ascii=False, indent=2)
+            except Exception:
+                pass
+
+    @classmethod
+    def all(cls):
+        return dict(cls._data)
