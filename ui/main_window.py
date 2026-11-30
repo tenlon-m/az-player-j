@@ -1,5 +1,6 @@
 import math
 import os
+import time
 
 from PySide6.QtCore import Qt, QRectF, QPointF, QTimer, QThread, Signal
 from PySide6.QtGui import (
@@ -7,6 +8,7 @@ from PySide6.QtGui import (
     QColor,
     QLinearGradient,
     QPainter,
+    QPainterPath,
     QPen,
 )
 from PySide6.QtWidgets import (
@@ -33,15 +35,15 @@ from ui.search_dialog import SearchDialog
 class _DLThread(QThread):
     """下载线程（模块级定义，避免每次下载重复创建类）。"""
 
-    done = Signal(str)
+    done = Signal(str, str)
 
     def __init__(self, item):
         super().__init__()
         self._item = item
 
     def run(self):
-        path = download_song(self._item)
-        self.done.emit(path)
+        path, reason = download_song(self._item)
+        self.done.emit(path, reason)
 
 
 class MainWindow(QWidget):
@@ -63,6 +65,7 @@ class MainWindow(QWidget):
         self.player.position_changed.connect(self._on_pos)
         self.player.duration_changed.connect(self._on_dur)
         self.player.state_changed.connect(self._on_state)
+        self.player.track_changed.connect(self._on_track_changed)
         self.player.ended.connect(self._on_ended)
         self.player.error_occurred.connect(self._on_play_error)
 
@@ -88,6 +91,13 @@ class MainWindow(QWidget):
         self._glow_timer.timeout.connect(self._pulse_glow)
         self._glow_timer.start(60)
 
+        # 边框光点：static=静止在右上角，orbit=沿边框环绕（仅播放时）
+        self._orbit_progress = 0.0
+        self._sparkle_at = 0.0
+        self._path_key = None
+        self._border_path_cache = None
+        self._home_pct = 0.0
+
         if Config.get("lyric_visible"):
             self._lyric_window.show()
 
@@ -97,20 +107,35 @@ class MainWindow(QWidget):
         self._scroll_timer.timeout.connect(self._scroll_title)
         self._scroll_timer.start(250)
 
+        # 恢复上次播放：续播位置 + 曲库播放列表（上一首/下一首立刻可用）
         last_file = self.player.restore_state()
         if last_file:
-            self._scroll_text = os.path.splitext(os.path.basename(last_file))[0]
+            lib_songs = Config.get("library_songs", [])
+            lib = [s["path"] for s in lib_songs]
+            name = next(
+                (s.get("title") for s in lib_songs if s["path"] == last_file), ""
+            ) or os.path.splitext(os.path.basename(last_file))[0]
+            self._scroll_text = name
             self._load_lyric(last_file)
+            if last_file in lib:
+                self.player.set_playlist(lib, lib.index(last_file), autoplay=False)
+        self._library_window.set_current(last_file or "")
+
+        # 边播边记位置：异常退出/断电也能从上次处续播
+        self._pos_timer = QTimer(self)
+        self._pos_timer.timeout.connect(self._persist_playback)
+        self._pos_timer.start(10000)
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 3, 6, 3)
+        layout.setContentsMargins(5, 2, 5, 2)
         layout.setSpacing(2)
 
         row1 = QHBoxLayout()
         row1.setSpacing(4)
         self._title_label = QLabel("🎵 准备就绪")
         self._title_label.setStyleSheet("font-size: 10px;")
+        self._title_label.setFixedHeight(13)
         self._title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         row1.addWidget(self._title_label, 1)
 
@@ -118,25 +143,29 @@ class MainWindow(QWidget):
         self._time_label.setStyleSheet("font-size: 10px; color: #a6adc8;")
         self._time_label.setCursor(Qt.CursorShape.PointingHandCursor)
         self._time_label.setToolTip("点击切换正/倒计时")
+        self._time_label.setFixedHeight(13)
         self._time_label.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
-        self._time_label.setFixedWidth(50)  # 可容纳 -102:34
+        self._time_label.setFixedWidth(46)  # 可容纳 -102:34
         row1.addWidget(self._time_label)
         layout.addLayout(row1)
 
         row2 = QHBoxLayout()
-        row2.setSpacing(3)
+        row2.setSpacing(2)
         for icon, tip, slot in (
             ("⏮", "上一首", self.player.prev),
             ("▶", "播放 / 暂停", self._toggle_play),
             ("⏭", "下一首", self.player.next),
-            ("📚", "打开曲库", self._show_library),
+            ("☰", "打开曲库", self._show_library),
             ("⬇", "搜索下载歌曲", self._show_search),
         ):
             btn = QPushButton(icon)
-            btn.setFixedSize(32, 18)
-            btn.setStyleSheet("font-size: 10px;")
+            btn.setFixedSize(36, 24)
+            # 统一用符号字体，避免 ⏮ ⏭ 被当成彩色 emoji、▶ 却缩成小三角
+            btn.setStyleSheet(
+                'font-family: "Segoe UI Symbol", "Segoe UI", sans-serif; font-size: 14px; padding: 0;'
+            )
             btn.setToolTip(tip)
             btn.clicked.connect(slot)
             if icon == "▶":
@@ -148,8 +177,82 @@ class MainWindow(QWidget):
         self._tray = QSystemTrayIcon(self)
         self._tray.setIcon(make_app_icon(64))
         self._tray.setToolTip("Az-Player-J")
+
+        menu = QMenu(self)
+        menu.setStyleSheet(
+            "QMenu { background: #1e1e2e; color: #cdd6f4; border: 1px solid #45475a; padding: 4px; }"
+            "QMenu::item { padding: 6px 22px 6px 14px; border-radius: 4px; }"
+            "QMenu::item:selected { background: #45475a; }"
+            "QMenu::separator { height: 1px; background: #45475a; margin: 4px 8px; }"
+        )
+        self._tray_menu = menu
+
+        self._act_toggle = menu.addAction("隐藏主窗口", self._toggle_main_window)
+        menu.addSeparator()
+
+        menu.addAction("⏮ 上一首", self.player.prev)
+        self._act_play = menu.addAction("▶ 播放 / 暂停", self._toggle_play)
+        menu.addAction("⏭ 下一首", self.player.next)
+
+        m_mode = menu.addMenu("🔁 播放模式")
+        self._tray_mode_actions = {}
+        for name, mode in (
+            ("单一循环", "single"),
+            ("列表循环", "loop"),
+            ("顺序播放", "sequence"),
+            ("随机播放", "random"),
+        ):
+            act = m_mode.addAction(name)
+            act.setCheckable(True)
+            act.triggered.connect(lambda checked=False, m=mode: self._set_play_mode(m))
+            self._tray_mode_actions[mode] = act
+
+        menu.addSeparator()
+        m_dot = menu.addMenu("✨ 边框光点")
+        self._tray_dot_actions = {}
+        for name, mode in (("静态", "static"), ("环绕（播放时转圈）", "orbit")):
+            act = m_dot.addAction(name)
+            act.setCheckable(True)
+            act.triggered.connect(lambda checked=False, m=mode: self._set_dot_mode(m))
+            self._tray_dot_actions[mode] = act
+
+        menu.addAction("📚 曲库", self._show_library)
+        menu.addAction("🔍 搜索下载", self._show_search)
+        self._act_lyric = menu.addAction("🎤 歌词窗口")
+        self._act_lyric.setCheckable(True)
+        self._act_lyric.triggered.connect(self._toggle_lyric)
+        menu.addSeparator()
+        menu.addAction("⚙ 汽水登录凭证", self._show_qishui_cred)
+        menu.addAction("📖 用户手册", lambda: self._show_help())
+        menu.addSeparator()
+        menu.addAction("退出", self._quit)
+
+        menu.aboutToShow.connect(self._sync_tray_menu)
+        self._tray.setContextMenu(menu)
         self._tray.activated.connect(self._on_tray_activated)
         self._tray.show()
+
+    def _sync_tray_menu(self):
+        """展开托盘菜单前刷新勾选与文案。"""
+        if not hasattr(self, "_tray_menu"):
+            return
+        self._act_toggle.setText("隐藏主窗口" if self.isVisible() else "显示主窗口")
+        self._act_play.setText("⏸ 暂停" if self.player.is_playing() else "▶ 播放")
+        current = Config.get("play_mode", "sequence")
+        for mode, act in getattr(self, "_tray_mode_actions", {}).items():
+            act.setChecked(mode == current)
+        dot_mode = Config.get("neon_dot_mode", "static")
+        for mode, act in getattr(self, "_tray_dot_actions", {}).items():
+            act.setChecked(mode == dot_mode)
+        self._act_lyric.setChecked(self._lyric_window.isVisible())
+
+    def _toggle_main_window(self):
+        if self.isVisible():
+            self.hide()
+        else:
+            self.show()
+            self.raise_()
+            self.activateWindow()
 
     def _apply_style(self):
         self.setStyleSheet("""
@@ -195,15 +298,124 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
             painter.setPen(QPen(QColor(0, 229, 255, int(alpha * 0.4)), 1))
             painter.drawRoundedRect(QRectF(3.5, 3.5, w - 7, h - 7), radius - 2, radius - 2)
 
-            # 右上角高光点
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(0, 229, 255, min(255, alpha + 70)))
-            painter.drawEllipse(QPointF(w - 4, 3), 2.0, 2.0)
+            # 右上角高光点（静态 / 环绕两种模式）
+            self._paint_dot(painter, alpha)
 
     def _pulse_glow(self):
-        if self.isVisible():
-            self._glow_phase += 0.07
-            self.update()
+        if not self.isVisible():
+            return
+        self._glow_phase += 0.07
+        if self._dot_orbiting():
+            self._orbit_progress += 0.006  # 约 10 秒绕一圈
+            if self._orbit_progress >= 1.0:
+                self._orbit_progress -= 1.0
+                self._sparkle_at = time.monotonic()  # 回到原位，闪一次星光
+        self.update()
+
+    # ─── 边框光点 ───
+
+    def _dot_orbiting(self):
+        """光点是否在前进（播放中且选择了环绕模式）。"""
+        return (
+            Config.get("neon_dot_mode", "static") == "orbit"
+            and self.player.is_playing()
+            and not self._edge_hidden
+        )
+
+    def _dot_on_path(self):
+        """光点是否沿边框定位（暂停时冻结在原处，不会跳回右上角）。"""
+        return Config.get("neon_dot_mode", "static") == "orbit" and not self._edge_hidden
+
+    def _border_geometry(self):
+        """缓存圆角边框路径与"右上角原点"在路径上的百分比位置。"""
+        key = (self.width(), self.height())
+        if self._path_key == key and self._border_path_cache is not None:
+            return self._border_path_cache, self._home_pct
+        inset = 2.6
+        radius = 8.6
+        path = QPainterPath()
+        path.addRoundedRect(
+            QRectF(inset, inset, self.width() - 2 * inset, self.height() - 2 * inset),
+            radius,
+            radius,
+        )
+        target = QPointF(self.width() - 4, 3)
+        best_t, best_d = 0.0, float("inf")
+        for i in range(240):
+            t = i / 240.0
+            p = path.pointAtPercent(t)
+            d = (p.x() - target.x()) ** 2 + (p.y() - target.y()) ** 2
+            if d < best_d:
+                best_d, best_t = d, t
+        self._border_path_cache = path
+        self._home_pct = best_t
+        self._path_key = key
+        return path, best_t
+
+    def _paint_dot(self, painter, alpha):
+        home = QPointF(self.width() - 4, 3)
+        if self._dot_on_path():
+            path, home_pct = self._border_geometry()
+            t = (home_pct + self._orbit_progress) % 1.0
+            pos = path.pointAtPercent(t)
+        else:
+            pos = home
+        orbiting = self._dot_orbiting()
+
+        base = QColor(0, 229, 255)
+        dot_alpha = min(255, alpha + 70)
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        glow = QColor(base)
+        glow.setAlpha(max(0, int(dot_alpha * 0.30)))
+        painter.setBrush(glow)
+        painter.drawEllipse(pos, 3.9, 3.9)
+
+        core = QColor(base)
+        core.setAlpha(dot_alpha)
+        painter.setBrush(core)
+        painter.drawEllipse(pos, 2.0, 2.0)
+
+        # 转满一圈回到原点时，像星星一样闪一下
+        if orbiting and self._sparkle_at:
+            elapsed = time.monotonic() - self._sparkle_at
+            duration = 0.55
+            if 0 <= elapsed < duration:
+                k = 1.0 - elapsed / duration          # 1 → 0
+                fade = k ** 1.6
+                length = 1.6 + 3.0 * fade
+                star = QColor(255, 255, 255)
+                star.setAlpha(int(246 * fade))
+                pen = QPen(QPen(star, 1.0))
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawLine(
+                    QPointF(pos.x(), pos.y() - length),
+                    QPointF(pos.x(), pos.y() + length),
+                )
+                painter.drawLine(
+                    QPointF(pos.x() - length, pos.y()),
+                    QPointF(pos.x() + length, pos.y()),
+                )
+                d = length * 0.55
+                painter.setPen(QPen(star, 0.8))
+                painter.drawLine(
+                    QPointF(pos.x() - d, pos.y() - d),
+                    QPointF(pos.x() + d, pos.y() + d),
+                )
+                painter.drawLine(
+                    QPointF(pos.x() + d, pos.y() - d),
+                    QPointF(pos.x() - d, pos.y() + d),
+                )
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(star)
+                painter.drawEllipse(pos, 1.3 + 1.7 * fade, 1.3 + 1.7 * fade)
+
+    def _set_dot_mode(self, mode):
+        Config.set("neon_dot_mode", mode)
+        self._orbit_progress = 0.0
+        self._sparkle_at = 0.0
+        self.update()
 
     # ─── 播放控制 ───
 
@@ -215,6 +427,19 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
 
     def _on_state(self, state):
         self._btn_play.setText("⏸" if state == "playing" else "▶")
+        if state != "playing":
+            self.player.save_state()   # 暂停/停止时把进度落盘
+
+    def _on_track_changed(self, path):
+        """换歌时同步曲库高亮。"""
+        self._library_window.set_current(path)
+
+    def _persist_playback(self):
+        if self.player.is_playing():
+            f = self.player.current_file()
+            if f:
+                Config.set("last_play_file", f)
+                Config.set("last_play_position", self.player.position())
 
     def _on_pos(self, pos):
         dur = self.player.duration()
@@ -297,6 +522,13 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
         self._library_window.show()
         self._library_window.raise_()
 
+    def _locate_in_library(self):
+        """打开曲库并滚动到正在播放的歌曲。"""
+        self._library_window.show()
+        self._library_window.raise_()
+        self._library_window.activateWindow()
+        self._library_window._locate_current()
+
     def _show_search(self):
         dlg = SearchDialog()
         if dlg.exec() and dlg.selected_item:
@@ -305,10 +537,10 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
     def _download(self, item):
         self._set_title(f"⬇{item.get('title', '')}")
         self._dl_thread = _DLThread(item)
-        self._dl_thread.done.connect(lambda p: self._on_dl_done(p, item))
+        self._dl_thread.done.connect(lambda p, r: self._on_dl_done(p, r, item))
         self._dl_thread.start()
 
-    def _on_dl_done(self, path, item):
+    def _on_dl_done(self, path, reason, item):
         if path:
             self._set_title(f"✅{item.get('title', '')}")
             lrc = get_lyric(item)
@@ -318,14 +550,21 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
                     f.write(lrc)
         else:
             self._set_title("❌下载失败")
+            from PySide6.QtWidgets import QMessageBox
+
+            QMessageBox.warning(
+                self, "下载失败",
+                f"{item.get('title', '')}（{item.get('platform', '')}）\n\n{reason or '未知原因'}",
+            )
 
     def _on_tray_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
-            if self.isVisible():
-                self.hide()
-            else:
-                self.show()
-                self.raise_()
+            self._toggle_main_window()
+        elif reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+            # 双击固定显示，避免被单击的切换逻辑藏起来
+            self.show()
+            self.raise_()
+            self.activateWindow()
 
     # ─── 拖拽（区分点击与拖动） ───
 
@@ -490,6 +729,13 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
         act_neon = m_view.addAction("科技感边框", self._toggle_neon)
         act_neon.setCheckable(True)
         act_neon.setChecked(Config.get("neon_border", True))
+        m_dot = m_view.addMenu("边框光点")
+        cur_dot = Config.get("neon_dot_mode", "static")
+        for name, val in (("静态", "static"), ("环绕（播放时转圈）", "orbit")):
+            act = m_dot.addAction(name)
+            act.setCheckable(True)
+            act.setChecked(cur_dot == val)
+            act.triggered.connect(lambda checked=False, m=val: self._set_dot_mode(m))
         m_view.addAction("隐藏到托盘", self.hide)
         act_lyric = m_view.addAction("歌词窗口", self._toggle_lyric)
         act_lyric.setCheckable(True)
@@ -511,6 +757,7 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
 
         m_lib = menu.addMenu("📚 曲库")
         m_lib.addAction("打开曲库", self._show_library)
+        m_lib.addAction("定位当前播放", self._locate_in_library)
         m_lib.addAction("设置曲库目录", self._set_library_dir)
         m_lib.addAction("扫描曲库", self._library_window._scan)
 
@@ -518,7 +765,12 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
 
         m_set = menu.addMenu("⚙ 设置")
         m_set.addAction("下载目录", self._set_download_dir)
+        m_set.addAction("汽水登录凭证", self._show_qishui_cred)
         m_set.addAction("音量", self._show_volume_slider)
+
+        m_help = menu.addMenu("📖 帮助")
+        m_help.addAction("用户手册", lambda: self._show_help())
+        m_help.addAction("汽水 session 怎么获取", lambda: self._show_help("qishui"))
 
         menu.addSeparator()
         menu.addAction("退出", self._quit)
@@ -560,6 +812,16 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
         d = QFileDialog.getExistingDirectory(self, "下载目录", Config.get("download_dir"))
         if d:
             Config.set("download_dir", d)
+
+    def _show_qishui_cred(self):
+        from ui.qishui_dialog import QishuiDialog
+
+        QishuiDialog(self).exec()
+
+    def _show_help(self, section=None):
+        from ui.help_dialog import HelpDialog
+
+        HelpDialog(self, section).exec()
 
     def _set_library_dir(self):
         d = QFileDialog.getExistingDirectory(self, "曲库目录", Config.get("library_dir"))

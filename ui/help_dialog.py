@@ -1,0 +1,284 @@
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QTabWidget,
+    QTextBrowser,
+    QVBoxLayout,
+)
+
+_CSS = """
+QDialog { background: #1e1e2e; }
+QLabel#title { color: #f5c2e7; font-size: 15px; font-weight: bold; }
+QTabWidget::pane { border: 1px solid #45475a; border-radius: 6px; top: -1px; }
+QTabBar::tab {
+    background: #252537; color: #a6adc8; padding: 7px 14px; margin-right: 2px;
+    border: 1px solid #45475a; border-bottom: none;
+    border-top-left-radius: 6px; border-top-right-radius: 6px;
+}
+QTabBar::tab:selected { background: #313244; color: #f5e0dc; }
+QTextBrowser {
+    background: #252537; color: #cdd6f4; border: none;
+    font-family: "Microsoft YaHei"; font-size: 13px; padding: 10px 14px;
+}
+QPushButton {
+    background: #313244; color: #cdd6f4; border: 1px solid #45475a;
+    border-radius: 6px; padding: 5px 16px;
+}
+QPushButton:hover { background: #45475a; }
+"""
+
+
+def _page(html):
+    return f'<body style="color:#cdd6f4;">{html}</body>'
+
+
+_QUICK = _page("""
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">界面与入口</p>
+<p>主窗口是一条 200×44 的悬浮条，<b>所有功能都在右键菜单里</b>。把窗口拖到屏幕边缘，可以开启「靠边自动隐藏」，鼠标移上去自动滑出。</p>
+<p><b>系统托盘图标</b>（任务栏右下角，可能收在 <b>^</b> 折叠区里）：左键单击显示 / 隐藏主窗口，<b>右键弹出快捷菜单</b>——播放控制、播放模式、曲库、搜索下载、歌词窗口、用户手册、退出。</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">常用操作</p>
+<ul>
+<li><b>播放</b>：右键 → ▶ 播放（上一首 / 播放暂停 / 下一首 / 最近播放 / 播放模式）。</li>
+<li><b>歌词</b>：右键 → 👁 显示 → 歌词窗口，可调字号、颜色、透明度、置顶。</li>
+<li><b>找歌</b>：右键 → 🔍 搜索下载。</li>
+<li><b>管理本地歌曲</b>：右键 → 📚 曲库 → 打开曲库。</li>
+</ul>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">科技感边框与蓝色光点</p>
+<p>右键 → 👁 显示 → <b>科技感边框</b> 打开后，窗口四周会出现一圈圆角霓虹描边，右上角同时亮起一颗蓝色光点。光点有两种模式：</p>
+<ul>
+<li><b>静态</b>（默认）：光点固定在右上角，保持原有的呼吸明暗效果。</li>
+<li><b>环绕</b>：播放歌曲时光点沿着霓虹边框顺时针移动，约 10 秒转一圈；<b>暂停时停在当前位置</b>，不会跳回起点；每转满一圈回到右上角起点时，会像星星一样闪一下（约 0.55 秒）。</li>
+</ul>
+<p>切换方式：右键 → 👁 显示 → <b>边框光点</b> → 静态 / 环绕，或托盘图标右键 → ✨ 边框光点。选择会记进 <code>config.json</code> 的 <code>neon_dot_mode</code>（<code>static</code> / <code>orbit</code>），下次启动保持。</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">文件位置</p>
+<p>下载的歌曲默认存到「下载目录」，文件名格式为 <code>歌手 - 歌名</code>；歌词同名保存为 <code>.lrc</code>。<br>
+设置（下载目录、播放模式、窗口位置、各平台凭证等）存在程序同目录的 <code>config.json</code>；<b>曲库单独存 <code>library.json</code></b>，两者互不混杂。</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">帮助</p>
+<p>随时可从右键菜单进入「📖 帮助 → 用户手册」查看本手册。</p>
+""")
+
+_LIBRARY = _page("""
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">曲库是怎么来的</p>
+<p>「曲库」读取的是你指定的文件夹：点「选择文件夹」选中目录后点「扫描」，程序会把目录里所有音频（mp3 / flac / wav / m4a / ogg）读进来。<br>
+扫描是<b>全量重建</b>：新增新歌，同时剔除那些磁盘上已经被删掉的记录。</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">批量选择与删除</p>
+<ol>
+<li>勾选每行左侧的复选框（或点底部「全选」）；也可以用鼠标框选、Ctrl / Shift 多选后直接点「删除选中」。</li>
+<li>点底部「删除选中(N)」或按 <b>Delete</b>，也可以在选中行上点右键。</li>
+<li>弹窗里选处理方式：
+  <ul>
+  <li><b>移出曲库</b>：只删列表记录，磁盘文件保留。</li>
+  <li><b>删除文件</b>：永久删除本地音频和同名 <code>.lrc</code>，需要二次确认，不可恢复。</li>
+  </ul>
+</li>
+</ol>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">清空曲库</p>
+<p>点「清空曲库」，同样有两种方式：</p>
+<ul>
+<li><b>仅清空列表</b>：列表变空，文件都在；下次「扫描」会把它们重新加回来。</li>
+<li><b>清空并屏蔽</b>：清空列表，同时把这些歌加入屏蔽名单（<code>library_ignored</code>），以后扫描也不会再加回。</li>
+</ul>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">当前播放的歌曲在曲库里怎么找</p>
+<p>正在播放的那一行会被<b>整行高亮</b>（深蓝底 + 加粗白字），换歌时自动跟着变。</p>
+<ul>
+<li>打开曲库窗口时会自动滚动到这一行。</li>
+<li>底部「定位当前」按钮：任何时候点它都会把当前播放滚动到中间；如果你在过滤框里把这首歌过滤掉了，点它会先自动清空过滤再定位。</li>
+<li>右键 → 📚 曲库 → 「定位当前播放」：直接打开曲库并跳到这一行。</li>
+<li>如果提示「不在曲库里」，说明这首来自搜索下载或已被移出曲库，文件还在但列表里没有它。</li>
+</ul>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">想恢复被屏蔽的歌</p>
+<p>关闭程序，编辑 <code>library.json</code>，把 <code>ignored</code> 数组里对应的路径删掉，再重新扫描即可。</p>
+""")
+
+_SEARCH = _page("""
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">三个平台能做什么</p>
+<table cellpadding="6" style="border-collapse:collapse;">
+<tr><td><b>平台</b></td><td><b>搜索</b></td><td><b>下载</b></td></tr>
+<tr><td>网易云</td><td>可用</td><td>仅无版权限制的歌曲可下，会员曲会提示原因</td></tr>
+<tr><td>酷狗</td><td>可用</td><td>免费曲可下；带「需付费」标记的会员曲下不了</td></tr>
+<tr><td>汽水</td><td>受限（需登录凭证 + App 风控签名）</td><td>「链接下载」粘分享链接最稳，能带歌词；搜索被拦时会弹窗提示改酷狗</td></tr>
+</table>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">搜索结果里的「可下载」列</p>
+<p>酷狗结果会提前标注 <b>需付费</b> 或 <b>可下</b>，避免下完才发现要会员。汽水结果不标注（能否下要看该曲在汽水的版权状态）。</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">下载方式</p>
+<ul>
+<li>勾选若干首 → 点「下载」（不勾选时默认下载当前选中行，再没有就下载全部结果）→ 选保存目录。</li>
+<li>批量下载结束后会弹出成功数量，若有失败会列出每首的原因。</li>
+<li>双击某一行＝直接下载这一首。</li>
+</ul>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">汽水「链接下载」</p>
+<p>在汽水 App 里分享歌曲 → 复制链接，或直接拿到 track_id，然后在搜索窗口点「链接下载」粘贴，例如：<br>
+<code>https://music.douyin.com/qishui/share/track?track_id=6789508454059870209</code><br>
+也可以只贴 <code>6789508454059870209</code>。这是搜索被风控时的兜底通道。</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">常见失败原因</p>
+<ul>
+<li>「需要付费 / 会员」：平台版权限制，换平台或换其他版本（如翻唱、纯音乐版）。</li>
+<li>「服务器返回网页而非音频」：直链过期，重新搜索一次通常能拿到新链接。</li>
+<li>「版权限制：该曲在汽水不可播放」：这首在汽水没有版权，换歌。</li>
+</ul>
+""")
+
+_QISHUI = _page("""
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">流程总览</p>
+<ol>
+<li>在 Edge / Chrome 打开 <b>https://music.douyin.com</b>，扫码或手机号登录（这一步必须在浏览器里做过一次，sessionid 只存在于浏览器的登录态里）。</li>
+<li>按下面的「方法一」用 F12 复制 <code>sessionid</code>（或「方法二」复制整串 Cookie）。</li>
+<li>回到凭证窗口粘贴，点 <b>测试搜索</b> 验证，成功即生效（输入会自动保存）。</li>
+</ol>
+<p><b>为什么不做「一键从浏览器读取」？</b>Windows 下 Chrome / Edge 运行时会独占锁定 Cookie 数据库，
+外部程序（包括本程序）读不到；关掉浏览器能读，但流程并不比 F12 复制更快，所以这个按钮已移除，只保留手动方式。</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">先搞清楚这里要填什么</p>
+<p>要填的是汽水音乐（抖音音乐）网页版的登录凭证 <code>sessionid</code>——一串很长的字母数字。<br>
+它等价于你的登录态，<b>不要发给别人，也不要提交到 Git 仓库</b>。</p>
+
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">方法一：从浏览器 Cookie 面板取（推荐，最稳）</p>
+<ol>
+<li>用 Chrome 或 Edge 打开 <b>https://music.douyin.com</b>，点右上角登录（扫码 / 手机号）。确认已登录成功。</li>
+<li>按 <b>F12</b> 打开开发者工具，切到 <b>Application（应用）</b> 面板。<br>
+（中文版在顶部标签栏靠右，若窗口太窄会折叠进 <b>»</b> 里）</li>
+<li>左侧找到 <b>Storage（存储）→ Cookies → https://music.douyin.com</b>。</li>
+<li>在右侧列表里找 <b>Name</b> 为 <code>sessionid</code> 的那一行，双击 <b>Value</b> 列全选，Ctrl+C 复制。
+  这一行通常标着 HttpOnly，属于正常现象。</li>
+<li>回到播放器：右键 → <b>⚙ 设置 → 汽水登录凭证</b>，粘贴到输入框。</li>
+<li>点 <b>测试搜索</b>：显示「✅ 成功，返回 N 首」就说明凭证可用；点 <b>保存</b> 生效。</li>
+</ol>
+<p><b>小技巧</b>：在 Cookies 面板顶部的过滤框输入 <code>sessionid</code>，可以直接筛出这一行。</p>
+
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">方法二：复制整串 Cookie（含多个字段）</p>
+<ol>
+<li>同一页面按 F12，切到 <b>Network（网络）</b>，按 F5 刷新，点任意一条 <code>music.douyin.com</code> 的请求。</li>
+<li>右侧 <b>Headers → Request Headers</b>，找到 <b>Cookie</b> 一整行，右键 Copy value。</li>
+<li>粘到凭证窗口。输入里只要含 <code>=</code>，程序就会按「整串 Cookie」处理，不会被多加一层 <code>sessionid=</code> 前缀。</li>
+</ol>
+<p>整串形式长这样：<code>sessionid=xxxx; ttwid=yyyy; passport_csrf_token=zzzz</code></p>
+
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">方法三：手机 App 抓包（网页端取不到时）</p>
+<ol>
+<li>安卓手机装 Reqable / HttpCanary 之类抓包工具，按提示装上证书。</li>
+<li>打开汽水音乐 App，随便播一首歌，在抓包结果里找 <code>api.qishui.com</code> 的请求。</li>
+<li>查看请求头 <b>Cookie</b>，复制其中 <code>sessionid</code> 的值，转填到凭证窗口。</li>
+</ol>
+
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">注意事项</p>
+<ul>
+<li>只填值就行，程序会自动补上 <code>sessionid=</code>；粘整串也可以。</li>
+<li>退出登录、换设备、长时间不活跃后，旧串会失效，需要重新复制一次。</li>
+<li><b>输入即保存</b>：在输入框里改完内容，约 0.7 秒后自动写入配置；直接关窗口也不会丢，下次打开会自动回填。
+  保存位置在窗口底部固定写着（程序目录的 <code>config.json</code>，字段名 <code>qishui_sessionid</code>）。</li>
+<li>搜索返回 <b>「空响应」</b>不是串填错了：汽水搜索接口除了登录态还要 App 风控签名（<code>X-Helios</code> / <code>X-Medusa</code>），
+  内置签名会过期。此时有两条路：<b>①</b> 用搜索窗口的 <b>「链接下载」</b> 粘分享链接（不依赖签名，最稳、还能带歌词）；
+  <b>②</b> 在凭证窗口勾选 <b>进阶：自定义风控签名</b>，把浏览器 F12 里 <code>api.qishui.com</code> 请求头中较新的
+  <code>X-Helios</code> / <code>X-Medusa</code> 粘进去再试。</li>
+<li>怎么取签名：在已登录的汽水网页版按 F12 → Network → 过滤 <code>search/track</code> → 点开该请求 → Request Headers 里复制这两个头的值（都是 Base64 串，很长）。</li>
+<li>凭证以明文存在 <code>config.json</code> 里，别把这个文件传到公开仓库或发给他人。</li>
+</ul>
+""")
+
+_FAQ = _page("""
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">搜索一直是 0 首</p>
+<ul>
+<li>汽水：先确认已填 sessionid 并「测试搜索」通过；仍提示「空响应」说明是签名过期/网络被限（与 sessionid 无关）。<br>
+程序会弹窗让你二选一：<b>改用酷狗搜同名歌曲</b>，或 <b>链接下载</b> 粘分享链接（实测可用，含封面/歌词/时长）。</li>
+<li>网易云 / 酷狗：换个关键词（去掉「DJ版」「现场版」等后缀），或检查网络。</li>
+</ul>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">提示「需付费 / 会员」</p>
+<p>平台版权限制，客户端无法绕过。建议换平台搜同名歌曲，或找纯音乐 / 翻唱版本。</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">点播放没声音、曲目时长显示 0:00</p>
+<p>多是文件标签缺失或文件损坏。可以在曲库窗口点「扫描」重建，仍不行说明文件本身有问题。</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">删掉的歌，扫描后又回来了</p>
+<p>用「移出曲库」时会把该路径写入屏蔽名单（<code>library.json</code> 的 <code>ignored</code>），正常不会回来。若仍出现，检查是否用了「仅清空列表」而不是「清空并屏蔽」。</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">歌词和封面不显示</p>
+<p>歌词来自各平台接口，能取到才写同名 <code>.lrc</code>；无版权或接口无歌词时为空，属正常。</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">边框上的蓝色光点不转圈</p>
+<p>先确认已打开「科技感边框」，再到 👁 显示 → 边框光点 里把模式切到 <b>环绕</b>（默认是静态）。<br>
+环绕只在<b>正在播放</b>时前进，暂停或没在放歌时它停在原处不动；这是设计如此，不是卡住。</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">托盘图标右键没有菜单</p>
+<p>先确认程序仍在运行（托盘图标存在）。若图标被系统收进 <b>^</b> 折叠区，展开后右键即可。<br>
+Windows 11 还需在「设置 → 个性化 → 任务栏 → 系统托盘图标」里把本程序设为显示，否则图标只在折叠区。<br>
+若右键仍无反应，可双击托盘图标唤出主窗口，用主窗口的右键菜单完成同样操作。</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">关掉程序再打开，会接着上次那首放吗</p>
+<p>会。程序记录「上次播放的文件 + 播放进度」，重启后自动把这首歌装回去，进度条停在上次的位置，<b>但不会自动出声</b>——按 ▶ 就从上次的秒数继续。<br>
+换歌、暂停、每播放 10 秒都会写一次进度，所以就算直接关掉进程/断电，最多也只回退 10 秒；如果上次是放到结尾，下次会从 0:00 开始。<br>
+同时会按曲库顺序恢复播放列表，所以重启后 ⏮ / ⏭ 立刻可用。文件被删除或改名时，则会退回「准备就绪」状态。</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">窗口跑到屏幕外了</p>
+<p>程序会记住上次位置。删掉 <code>config.json</code> 里的 <code>main_window_x / main_window_y</code>，重启即可回到默认位置。</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">配置在哪、能不能备份</p>
+<p>程序同目录有两个文件：<code>config.json</code> 存设置（下载目录、播放模式、窗口位置、汽水凭证等），<code>library.json</code> 存曲库（<code>songs</code> 歌曲列表 + <code>ignored</code> 屏蔽名单）。
+分别复制这两个文件即可备份/迁移；换机器时把两个都带上，曲库和设置都能还原。</p>
+""")
+
+
+class HelpDialog(QDialog):
+    """用户手册：帮助 → 用户手册。"""
+
+    SECTIONS = [
+        ("quick", "快速上手", _QUICK),
+        ("library", "曲库管理", _LIBRARY),
+        ("search", "搜索与下载", _SEARCH),
+        ("qishui", "汽水凭证", _QISHUI),
+        ("faq", "常见问题", _FAQ),
+    ]
+
+    def __init__(self, parent=None, section=None):
+        super().__init__(parent)
+        self.setWindowTitle("用户手册 - Az-Player-J")
+        self.resize(760, 580)
+        self.setStyleSheet(_CSS)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 12)
+
+        head = QHBoxLayout()
+        title = QLabel("Az-Player-J 用户手册")
+        title.setObjectName("title")
+        head.addWidget(title)
+        head.addStretch()
+        layout.addLayout(head)
+
+        self._tabs = QTabWidget()
+        self._pages = {}
+        for key, name, html in self.SECTIONS:
+            browser = QTextBrowser()
+            browser.setOpenExternalLinks(True)
+            browser.document().setDefaultStyleSheet(
+                "h3 { margin: 18px 0 6px 0; font-size: 14px; color: #f5c2e7; }"
+                "p { margin: 6px 0; line-height: 165%; }"
+                "ul, ol { margin: 4px 0 4px 0; }"
+                "li { margin: 5px 0; line-height: 160%; }"
+                "code { color: #f9e2af; }"
+                "b { color: #f5e0dc; }"
+                "table { border: 1px solid #45475a; }"
+                "td { padding: 5px 12px; border-bottom: 1px solid #313244; }"
+            )
+            browser.setHtml(html)
+            browser.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            self._tabs.addTab(browser, name)
+            self._pages[key] = browser
+        layout.addWidget(self._tabs, 1)
+
+        bottom = QHBoxLayout()
+        bottom.addStretch()
+        self._btn_cred = QPushButton("打开汽水凭证设置")
+        self._btn_cred.clicked.connect(self._open_cred)
+        btn_close = QPushButton("关闭")
+        btn_close.clicked.connect(self.accept)
+        bottom.addWidget(self._btn_cred)
+        bottom.addWidget(btn_close)
+        layout.addLayout(bottom)
+
+        self.goto(section or "quick")
+
+    def goto(self, key):
+        for i, (k, _name, _html) in enumerate(self.SECTIONS):
+            if k == key:
+                self._tabs.setCurrentIndex(i)
+                self._pages[k].verticalScrollBar().setValue(0)
+                return
+
+    def _open_cred(self):
+        from ui.qishui_dialog import QishuiDialog
+
+        QishuiDialog(self).exec()

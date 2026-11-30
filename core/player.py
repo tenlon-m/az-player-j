@@ -13,6 +13,7 @@ class Player(QObject):
     position_changed = Signal(int)
     duration_changed = Signal(int)
     ended = Signal()
+    track_changed = Signal(str)
     error_occurred = Signal(str)
 
     def __init__(self):
@@ -59,6 +60,10 @@ class Player(QObject):
         self._current_file = path
         self._player.setSource(QUrl.fromLocalFile(path))
         self._player.play()
+        # 换歌即落盘，异常退出也能从新歌续上
+        Config.set("last_play_file", path)
+        Config.set("last_play_position", 0)
+        self.track_changed.emit(path)
 
     def play(self):
         self._player.play()
@@ -140,11 +145,16 @@ class Player(QObject):
             return self._playlist[self._index]
         return ""
 
-    def save_state(self):
-        f = self.current_file()
-        if f:
-            Config.set("last_play_file", f)
-            Config.set("last_play_position", self.position())
+    def save_state(self, path=None):
+        f = path or self.current_file()
+        if not f:
+            return
+        pos = self.position()
+        dur = self.duration()
+        if dur and pos >= dur - 1500:
+            pos = 0  # 已经放到结尾，下次从头开始，而不是一按就结束
+        Config.set("last_play_file", f)
+        Config.set("last_play_position", pos)
 
     def restore_state(self):
         f = Config.get("last_play_file", "")

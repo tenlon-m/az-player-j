@@ -1,16 +1,17 @@
-import hashlib
 import json
 import re
 import time
 
 import requests
 
+from core.config import Config
+
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 
 
-def _session():
+def _session(ua=None):
     s = requests.Session()
-    s.headers["User-Agent"] = _UA
+    s.headers["User-Agent"] = ua or _UA
     return s
 
 
@@ -25,6 +26,8 @@ def search_netease(keyword, limit=30):
             headers={"Referer": "https://music.163.com/"},
             timeout=10,
         )
+        if resp.status_code != 200:
+            return [], f"网易云接口返回 HTTP {resp.status_code}"
         songs = resp.json().get("result", {}).get("songs", [])
         return [
             {
@@ -36,13 +39,14 @@ def search_netease(keyword, limit=30):
                 "duration": song.get("duration", 0),
             }
             for song in songs
-        ]
-    except Exception:
-        return []
+        ], ""
+    except Exception as e:
+        return [], f"网易云接口异常：{e}"
 
 
 def download_netease(song_id):
     s = _session()
+    reason = "网易云未返回可用地址"
     for br in (320000, 192000, 128000):
         try:
             resp = s.get(
@@ -51,10 +55,15 @@ def download_netease(song_id):
                 stream=True,
                 timeout=10,
             )
-            if resp.status_code == 200 and "audio" in resp.headers.get("content-type", ""):
-                return resp.url
-        except Exception:
-            pass
+            ctype = resp.headers.get("content-type", "")
+            if resp.status_code == 200 and "audio" in ctype:
+                url = resp.url
+                resp.close()
+                return url, ""
+            reason = f"网易云直链 HTTP {resp.status_code}（{ctype or '无 content-type'}）"
+            resp.close()
+        except Exception as e:
+            reason = f"网易云直链异常：{e}"
     try:
         resp = s.post(
             "https://music.163.com/api/song/enhance/player/url",
@@ -64,10 +73,11 @@ def download_netease(song_id):
         )
         data = resp.json().get("data", [])
         if data and data[0].get("url"):
-            return data[0]["url"]
-    except Exception:
-        pass
-    return ""
+            return data[0]["url"], ""
+        reason = "网易云版权限制：该曲无版权或需会员"
+    except Exception as e:
+        reason = f"网易云播放地址接口异常：{e}"
+    return "", reason
 
 
 def lyric_netease(song_id):
@@ -86,6 +96,12 @@ def lyric_netease(song_id):
 
 # ────────────────────── 酷狗 ──────────────────────
 
+_KUGOU_MOBILE_UA = (
+    "Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36"
+)
+
+
 def search_kugou(keyword, limit=30):
     s = _session()
     try:
@@ -94,56 +110,64 @@ def search_kugou(keyword, limit=30):
             params={"keyword": keyword, "page": 1, "pagesize": limit, "showtype": 10},
             timeout=10,
         )
-        songs = resp.json().get("data", {}).get("info", [])
-        return [
-            {
-                "platform": "kugou",
-                "song_id": song["hash"],
-                "title": song.get("songname", song.get("filename", "")).split("-")[-1].strip()
-                if "-" in song.get("filename", "")
-                else song.get("songname", song.get("filename", "")),
-                "artist": song.get("singername", ""),
-                "album": song.get("album_name", ""),
-                "duration": song.get("duration", 0) * 1000,
-            }
-            for song in songs
-        ]
-    except Exception:
-        return []
+        if resp.status_code != 200:
+            return [], f"酷狗接口返回 HTTP {resp.status_code}"
+        info = resp.json().get("data", {}).get("info", [])
+        songs = []
+        for song in info:
+            title = song.get("songname") or ""
+            filename = song.get("filename") or ""
+            if not title and "-" in filename:
+                title = filename.split("-")[-1].strip()
+            songs.append(
+                {
+                    "platform": "kugou",
+                    "song_id": song["hash"],
+                    "title": title or filename,
+                    "artist": song.get("singername", ""),
+                    "album": song.get("album_name", ""),
+                    "duration": song.get("duration", 0) * 1000,
+                    # 免费=0/8，付费/会员=10；仅用于界面提示可下载性
+                    "privilege": song.get("privilege"),
+                    "pay_type": song.get("pay_type"),
+                }
+            )
+        return songs, ""
+    except Exception as e:
+        return [], f"酷狗接口异常：{e}"
 
 
 def download_kugou(song_hash):
-    s = _session()
+    """酷狗官方移动端播放信息接口（无需签名），免费曲目返回直链。"""
+    s = _session(_KUGOU_MOBILE_UA)
     try:
-        resp = s.post(
-            "https://music.lzmhhh.com/api/music/url",
-            headers={"Referer": "https://music.lzmhhh.com/", "Origin": "https://music.lzmhhh.com"},
-            data={"id": song_hash, "type": "kg"},
-            timeout=10,
-        )
-        url = resp.json().get("data", "")
-        if isinstance(url, str) and url.startswith("http"):
-            return url
-    except Exception:
-        pass
-    try:
-        md5_key = hashlib.md5((song_hash + "kgcloudv2").encode()).hexdigest()
         resp = s.get(
-            f"https://trackercdn.kugou.com/i/v2/?cmd=21&appid=1001&hash={song_hash}&key={md5_key}",
+            "https://m.kugou.com/app/i/getSongInfo.php",
+            params={"cmd": "playInfo", "hash": song_hash},
+            headers={"Referer": "https://m.kugou.com/"},
             timeout=10,
         )
-        url = resp.json().get("url", "")
-        if isinstance(url, list) and url:
-            url = url[0]
-        if isinstance(url, str) and url.startswith("http"):
-            return url
-    except Exception:
-        pass
-    return ""
+        if resp.status_code != 200:
+            return "", f"酷狗接口返回 HTTP {resp.status_code}"
+        data = resp.json()
+    except Exception as e:
+        return "", f"酷狗接口异常：{e}"
+
+    url = data.get("url") or ""
+    if isinstance(url, list):
+        url = url[0] if url else ""
+    if isinstance(url, str) and url.startswith("http"):
+        return url, ""
+
+    err = (data.get("error") or "").strip()
+    pay_type = data.get("pay_type")
+    if "付费" in err or pay_type in (2, 3):
+        return "", "酷狗版权限制：该曲需付费/会员，无法直接下载"
+    return "", err or "酷狗未返回播放地址"
 
 
 def lyric_kugou(song_hash):
-    s = _session()
+    s = _session(_KUGOU_MOBILE_UA)
     try:
         resp = s.get(
             f"https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&hash={song_hash}",
@@ -168,93 +192,277 @@ def lyric_kugou(song_hash):
 _QISHUI_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1"
 
 
-def search_qishui(keyword, limit=30):
-    s = _session()
-    s.headers["User-Agent"] = "okhttp/3.10.0.1"
-    s.headers["Accept"] = "application/json"
-    try:
-        params = {
-            "device_platform": "android", "os": "android", "ssmix": "a",
-            "aid": "386088", "app_name": "luna", "version_code": "100198030",
-            "version_name": "19.8.0", "channel": "xiaomi_8478_64",
-            "device_type": "ABR-AL80", "device_brand": "HUAWEI", "language": "zh",
-            "os_api": "35", "os_version": "15", "device_id": "7422961390965491718",
-            "iid": "4666143", "q": keyword, "count": str(limit),
-            "cursor": "0", "_rticket": str(int(time.time() * 1000)),
+def qishui_cookie():
+    """把配置里的 sessionid 还原成 Cookie 头。
+
+    支持两种填法：只填 sessionid 的值，或直接粘贴整串 Cookie（含 "=" 即视为整串）。
+    """
+    return cookie_from_text(Config.get("qishui_sessionid") or "")
+
+
+def cookie_from_text(text):
+    """把用户输入转成 Cookie 头；空输入返回空串。"""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    if "=" in raw:
+        return raw
+    return f"sessionid={raw}"
+
+
+def _qishui_headers(cookie=None):
+    cookie = qishui_cookie() if cookie is None else cookie
+    headers = {"Accept": "application/json"}
+    if cookie:
+        headers["Cookie"] = cookie
+    return headers
+
+
+# ── 汽水：LunaPC 官方搜索接口 + 分享页免登录下载 ──
+# 参考同机 D:\MyApp\MusicDown\qishui.py 的协议：官方搜索接口要求 LunaPC 的 UA、
+# 参数集与 X-Helios / X-Medusa 风控签名；签名过期时服务端返回 HTTP 200 但 body 为空。
+# 下载则走 music.douyin.com 分享页 _ROUTER_DATA 里的明文试听直链，免登录、免签名。
+
+_QISHUI_LUNA_UA = "LunaPC/3.5.1(408871041)"
+_QISHUI_SHARE_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
+)
+_QISHUI_DEFAULT_HELIOS = "SicAACJWDNiSHEX4DSBVXo3+TNXAHXt9Af6CkPaMTmSX1Jcg"
+_QISHUI_DEFAULT_MEDUSA = (
+    "AidhAmA6OC02VjQ5N2M3ZThlYi00YTNmLTk5ZTctMmI5N2VhY2M4ZjA1LTFiYz"
+    "AtNDQ4Yi1hNjNmLWQ4YzIyNzU5Mzg4Mi0xNzQ5MjU0MDAwLjA="
+)
+_QISHUI_DEVICE_ID = "7422961390965491718"
+_QISHUI_LUNA_FIXED = {
+    "aid": "386088",
+    "app_name": "luna_pc",
+    "iid": "27960026095955",
+    "version_name": "3.5.1",
+    "version_code": "30050100",
+    "channel": "official",
+    "build_mode": "master",
+    "ac": "wifi",
+    "tz_name": "Asia/Shanghai",
+    "device_platform": "windows",
+    "device_type": "Windows",
+    "region": "cn",
+    "geo_region": "cn",
+    "os_region": "cn",
+}
+
+
+def _qishui_sign_headers(cookie=None):
+    """LunaPC 接口请求头（含风控签名，可在凭证窗口自定义覆盖）。"""
+    headers = {
+        "User-Agent": _QISHUI_LUNA_UA,
+        "X-Helios": (Config.get("qishui_x_helios") or "").strip() or _QISHUI_DEFAULT_HELIOS,
+        "X-Medusa": (Config.get("qishui_x_medusa") or "").strip() or _QISHUI_DEFAULT_MEDUSA,
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        "Referer": "https://www.qishui.com/",
+        "Origin": "https://www.qishui.com",
+    }
+    if cookie:
+        headers["Cookie"] = cookie
+    return headers
+
+
+_QISHUI_EMPTY_HINT = (
+    "汽水官方搜索接口返回空响应（HTTP 200 但无内容）：服务端拒了这次请求，"
+    "常见原因是 LunaPC 风控签名 X-Medusa 过期，或当前网络被限流。\n"
+    "可行的办法：\n"
+    "① 凭证窗口的「进阶签名」里粘一份浏览器 F12 → api.qishui.com 请求头中较新的 "
+    "X-Helios / X-Medusa；\n"
+    "② 用搜索窗口的「链接下载」粘汽水分享链接（这条路不依赖签名，最稳）；\n"
+    "③ 切到酷狗 / 网易云搜同名歌曲。"
+)
+
+
+def search_qishui(keyword, limit=30, cookie=None):
+    keyword = (keyword or "").strip()
+    if not keyword:
+        return [], "关键词为空"
+    cookie = qishui_cookie() if cookie is None else cookie
+    params = dict(_QISHUI_LUNA_FIXED)
+    params.update(
+        {
+            "device_id": _QISHUI_DEVICE_ID,
+            "search_id": "",
+            "search_method": "input_search",
+            "q": keyword,
+            "limit": str(max(1, int(limit))),
+            "cursor": "0",
         }
-        resp = s.get("https://api.qishui.com/luna/search/track", params=params, timeout=10)
-        groups = resp.json().get("result_groups", [])
-        songs = []
-        for group in groups:
-            for item in group.get("data", []):
-                track = item.get("entity", {}).get("track", {})
-                songs.append(
-                    {
-                        "platform": "qishui",
-                        "song_id": str(track.get("id", "")),
-                        "title": track.get("name", ""),
-                        "artist": " / ".join(
-                            a.get("name", "") for a in track.get("artists", []) if isinstance(a, dict)
-                        ),
-                        "album": track.get("album", {}).get("name", "") if isinstance(track.get("album"), dict) else "",
-                        "duration": int(float(track.get("duration", "0") or "0")),
-                    }
-                )
-        return songs
-    except Exception:
-        return []
+    )
+    try:
+        resp = _session(_QISHUI_LUNA_UA).get(
+            "https://api.qishui.com/luna/pc/search/track",
+            params=params,
+            headers=_qishui_sign_headers(cookie),
+            timeout=15,
+        )
+    except Exception as e:
+        return [], f"汽水搜索请求失败：{e}"
+    if resp.status_code != 200:
+        return [], f"汽水搜索接口返回 HTTP {resp.status_code}"
+    if not (resp.text or "").strip():
+        return [], _QISHUI_EMPTY_HINT
+    try:
+        data = resp.json()
+    except ValueError:
+        return [], "汽水搜索返回非 JSON（可能被登录页/风控页拦截）"
+    if data.get("status_code") not in (0, None):
+        return [], f"汽水搜索接口错误码 {data.get('status_code')}：{data.get('status_msg', '')}"
+
+    songs = []
+    for group in data.get("result_groups") or []:
+        for item in group.get("data") or []:
+            track = (item.get("entity") or {}).get("track") or {}
+            tid = str(track.get("id") or "")
+            if not tid:
+                continue
+            artists = [a for a in (track.get("artists") or []) if isinstance(a, dict)]
+            album = track.get("album") if isinstance(track.get("album"), dict) else {}
+            songs.append(
+                {
+                    "platform": "qishui",
+                    "song_id": tid,
+                    "title": track.get("name") or "未知歌曲",
+                    "artist": "、".join(
+                        a.get("simple_display_name") or a.get("name") or "" for a in artists
+                    )
+                    or "未知歌手",
+                    "album": album.get("name", ""),
+                    "duration": int(float(track.get("duration") or 0)),
+                }
+            )
+    if not songs:
+        return [], "汽水未返回匹配歌曲（关键词无结果，或本次请求被判为无签名）"
+    return songs, ""
+
+
+def probe_qishui_session(text, keyword="周杰伦"):
+    """用给定 session 文本测试汽水搜索，不写配置；返回 (歌曲列表, 失败原因)。"""
+    return search_qishui(keyword, cookie=cookie_from_text(text))
+
+
+def _restore_media_url(url):
+    """分享页里的 url 是转义过的，还原成可直链下载的形式。"""
+    if not url:
+        return ""
+    return (
+        url.replace("\\u002F", "/")
+        .replace("%7C", "|")
+        .replace("%3D", "=")
+        .replace("\\/", "/")
+    )
+
+
+def _as_millis(value):
+    """分享页的 duration 有时是秒、有时是毫秒，统一成毫秒。"""
+    try:
+        num = float(value or 0)
+    except (TypeError, ValueError):
+        return 0
+    return int(num * 1000) if 0 < num < 10000 else int(num)
+
+
+def qishui_share_page(track_id):
+    """解析汽水分享页，返回 (meta, error)。
+
+    meta: title / artist / album / cover / duration(ms) / url / lyric
+    免登录、免签名；url 为明文 m4a 直链，可直接下载。
+    """
+    tid = str(track_id or "").strip()
+    if not tid:
+        return None, "缺少 track_id"
+    headers = {
+        "User-Agent": _QISHUI_SHARE_UA,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        "Referer": "https://www.qishui.com/",
+    }
+    try:
+        resp = _session(_QISHUI_SHARE_UA).get(
+            f"https://music.douyin.com/qishui/share/track?track_id={tid}",
+            headers=headers,
+            timeout=15,
+        )
+    except Exception as e:
+        return None, f"汽水分享页请求失败：{e}"
+    if resp.status_code != 200:
+        return None, f"汽水分享页返回 HTTP {resp.status_code}"
+    m = re.search(r"_ROUTER_DATA\s*=\s*(\{.*?\});", resp.text or "", re.S)
+    if not m:
+        return None, "汽水分享页结构变化，未找到 _ROUTER_DATA"
+    try:
+        page = (json.loads(m.group(1)).get("loaderData") or {}).get("track_page") or {}
+    except ValueError:
+        return None, "汽水分享页 _ROUTER_DATA 解析失败"
+
+    audio = page.get("audioWithLyricsOption") or {}
+    info = page.get("trackInfo") or {}
+    artists = [a for a in (info.get("artists") or []) if isinstance(a, dict)]
+    album = info.get("album") if isinstance(info.get("album"), dict) else {}
+
+    lyric_lines = []
+    for sent in (page.get("sentences") or (audio.get("lyrics") or {}).get("sentences") or []):
+        if not isinstance(sent, dict):
+            continue
+        ms = int(sent.get("startMs", 0) or 0)
+        text = "".join(
+            (w.get("text") or "") for w in (sent.get("words") or []) if isinstance(w, dict)
+        )
+        if text:
+            lyric_lines.append(f"[{ms // 60000:02d}:{(ms % 60000) // 1000:02d}.{ms % 1000:03d}]{text}")
+
+    meta = {
+        "title": info.get("name") or audio.get("trackName") or page.get("name") or "",
+        "artist": "、".join(
+            a.get("simple_display_name") or a.get("name") or "" for a in artists
+        )
+        or audio.get("artistName")
+        or "",
+        "album": album.get("name", ""),
+        "cover": _restore_media_url(info.get("cover") or audio.get("coverURL") or ""),
+        "duration": _as_millis(info.get("duration") or audio.get("duration")),
+        "url": _restore_media_url(audio.get("url") or ""),
+        "lyric": "\n".join(lyric_lines),
+        "status": audio.get("status_code"),
+        "copyright": audio.get("hasCopyright"),
+    }
+    return meta, ""
 
 
 def download_qishui(track_id):
-    s = _session()
-    s.headers["User-Agent"] = _QISHUI_UA
-    try:
-        resp = s.get(
-            f"https://music.douyin.com/qishui/share/track?track_id={track_id}",
-            timeout=10,
-        )
-        m = re.search(r'_ROUTER_DATA\s*=\s*({.*?});', resp.text, re.S)
-        if not m:
-            return ""
-        meta = json.loads(m.group(1))
-        audio = (
-            meta.get("loaderData", {})
-            .get("track_page", {})
-            .get("audioWithLyricsOption", {})
-        )
-        url = audio.get("url", "").replace("\\u002F", "/").replace("%7C", "|").replace("%3D", "=")
-        return url if url.startswith("http") else ""
-    except Exception:
-        return ""
+    meta, err = qishui_share_page(track_id)
+    if meta is None:
+        return "", err
+    if meta["url"].startswith("http"):
+        return meta["url"], ""
+    if meta.get("copyright") is False:
+        return "", f"汽水版权限制：该曲在汽水不可播放/下载（status={meta.get('status')}）"
+    return "", f"汽水未返回音频地址（status={meta.get('status')}）"
 
 
 def lyric_qishui(track_id):
-    s = _session()
-    s.headers["User-Agent"] = _QISHUI_UA
-    try:
-        resp = s.get(
-            f"https://music.douyin.com/qishui/share/track?track_id={track_id}",
-            timeout=10,
-        )
-        m = re.search(r'_ROUTER_DATA\s*=\s*({.*?});', resp.text, re.S)
-        if not m:
-            return ""
-        meta = json.loads(m.group(1))
-        sentences = (
-            meta.get("loaderData", {})
-            .get("track_page", {})
-            .get("audioWithLyricsOption", {})
-            .get("lyrics", {})
-            .get("sentences", [])
-        )
-        lines = []
-        for sent in sentences:
-            ms = int(sent.get("startMs", 0))
-            text = "".join(w.get("text", "") for w in sent.get("words", []) if isinstance(w, dict))
-            lines.append(f"[{ms // 60000:02d}:{(ms % 60000) // 1000:02d}.{ms % 1000:03d}]{text}")
-        return "\n".join(lines)
-    except Exception:
+    meta, _ = qishui_share_page(track_id)
+    return (meta or {}).get("lyric", "")
+
+
+def parse_qishui_track_id(text):
+    """从分享链接或纯 ID 中取出 track_id。"""
+    t = (text or "").strip()
+    if not t:
         return ""
+    m = re.search(r"track_id[=/](\d{6,})", t)
+    if m:
+        return m.group(1)
+    m = re.search(r"(\d{15,})", t)
+    if m:
+        return m.group(1)
+    return ""
 
 
 # ────────────────────── 统一接口 ──────────────────────
@@ -268,26 +476,41 @@ _PLATFORMS = {
 _PLATFORM_NAMES = {"netease": "网易云", "kugou": "酷狗", "qishui": "汽水"}
 
 
+def search_platform(platform, keyword):
+    """返回 (歌曲列表, 失败原因)。"""
+    if platform in _PLATFORMS:
+        try:
+            return _PLATFORMS[platform][0](keyword)
+        except Exception as e:
+            return [], f"搜索异常：{e}"
+    return [], "未知平台"
+
+
 def search_all(keyword, platforms=None):
     platforms = platforms or list(_PLATFORMS.keys())
     results = []
     for p in platforms:
-        if p in _PLATFORMS:
-            results.extend(_PLATFORMS[p][0](keyword))
+        results.extend(search_platform(p, keyword)[0])
     return results
 
 
 def search(platform, keyword):
-    if platform in _PLATFORMS:
-        return _PLATFORMS[platform][0](keyword)
-    return []
+    return search_platform(platform, keyword)[0]
+
+
+def resolve_download(item):
+    """返回 (直链, 失败原因)。"""
+    p = item.get("platform", "")
+    if p in _PLATFORMS:
+        try:
+            return _PLATFORMS[p][1](item.get("song_id", ""))
+        except Exception as e:
+            return "", f"解析异常：{e}"
+    return "", f"未知平台：{p or '空'}"
 
 
 def get_download_url(item):
-    p = item.get("platform", "")
-    if p in _PLATFORMS:
-        return _PLATFORMS[p][1](item.get("song_id", ""))
-    return ""
+    return resolve_download(item)[0]
 
 
 def get_lyric(item):

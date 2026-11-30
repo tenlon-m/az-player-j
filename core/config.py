@@ -23,31 +23,64 @@ _DEFAULTS = {
     "lyric_lines": 3,
     "window_opacity": 0.82,
     "neon_border": True,
+    "neon_dot_mode": "static",
     "play_mode": "sequence",
     "recent_played": [],
     "library_songs": [],
+    "library_ignored": [],
     "last_play_file": "",
     "last_play_position": 0,
     "library_window_x": -1,
     "library_window_y": -1,
     "qishui_sessionid": "",
+    "qishui_x_helios": "",
+    "qishui_x_medusa": "",
 }
+
+# 曲库单独存 library.json，config.json 里不再保留这两个字段
+_LIBRARY_KEYS = ("library_songs", "library_ignored")
 
 
 class Config:
     _path = None
+    _lib_path = None
     _data = {}
     _save_timer = None
 
     @classmethod
     def init(cls, app_dir):
         cls._path = os.path.join(app_dir, "config.json")
+        cls._lib_path = os.path.join(app_dir, "library.json")
+
         if os.path.exists(cls._path):
             try:
                 with open(cls._path, "r", encoding="utf-8") as f:
                     cls._data = json.load(f)
             except Exception:
                 cls._data = {}
+
+        legacy = {k: cls._data[k] for k in _LIBRARY_KEYS if k in cls._data}
+        cls._data.pop("library_songs", None)
+        cls._data.pop("library_ignored", None)
+
+        songs, ignored = [], []
+        if os.path.exists(cls._lib_path):
+            try:
+                with open(cls._lib_path, "r", encoding="utf-8") as f:
+                    lib = json.load(f)
+                songs = lib.get("songs") or []
+                ignored = lib.get("ignored") or []
+            except Exception:
+                songs, ignored = [], []
+        # 老版本把曲库塞在 config.json 里：一次性搬到 library.json
+        if not songs and legacy.get("library_songs"):
+            songs = legacy["library_songs"]
+        if not ignored and legacy.get("library_ignored"):
+            ignored = legacy["library_ignored"]
+
+        cls._data["library_songs"] = songs
+        cls._data["library_ignored"] = ignored
+
         for k, v in _DEFAULTS.items():
             cls._data.setdefault(k, v)
         if not cls._data.get("download_dir"):
@@ -93,11 +126,35 @@ class Config:
     @classmethod
     def save(cls):
         if cls._path:
+            settings = {k: v for k, v in cls._data.items() if k not in _LIBRARY_KEYS}
             try:
                 with open(cls._path, "w", encoding="utf-8") as f:
-                    json.dump(cls._data, f, ensure_ascii=False, indent=2)
+                    json.dump(settings, f, ensure_ascii=False, indent=2)
             except Exception:
                 pass
+        if cls._lib_path:
+            songs = cls._data.get("library_songs") or []
+            library = {
+                "version": 1,
+                "count": len(songs),
+                "songs": songs,
+                "ignored": cls._data.get("library_ignored") or [],
+            }
+            try:
+                with open(cls._lib_path, "w", encoding="utf-8") as f:
+                    json.dump(library, f, ensure_ascii=False, indent=2)
+            except Exception:
+                pass
+
+    @classmethod
+    def path(cls):
+        """config.json 的绝对路径（给界面提示用）。"""
+        return cls._path or ""
+
+    @classmethod
+    def library_path(cls):
+        """library.json（曲库）的绝对路径。"""
+        return cls._lib_path or ""
 
     @classmethod
     def all(cls):

@@ -19,6 +19,17 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Az-Player-J")
     app.setWindowIcon(make_app_icon(256))  # 任务栏 / Alt+Tab 统一图标
+    # 悬停提示（tooltip）统一放大字号，默认 9pt 太小看不清
+    app.setStyleSheet("""
+QToolTip {
+    color: #cdd6f4;
+    background-color: #1e1e2e;
+    border: 1px solid #45475a;
+    padding: 5px 8px;
+    font-family: "Microsoft YaHei";
+    font-size: 14px;
+}
+""")
     app.setQuitOnLastWindowClosed(False)
 
     window = MainWindow()
