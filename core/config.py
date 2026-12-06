@@ -24,6 +24,7 @@ _DEFAULTS = {
     "window_opacity": 0.82,
     "neon_border": True,
     "neon_dot_mode": "static",
+    "auto_lyric": True,
     "play_mode": "sequence",
     "recent_played": [],
     "library_songs": [],

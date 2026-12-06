@@ -1,4 +1,4 @@
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics
 from PySide6.QtWidgets import QMenu, QLabel, QVBoxLayout, QWidget
 
@@ -7,6 +7,9 @@ from core.lyric import Lyric
 
 
 class LyricWindow(QWidget):
+    search_lyric_requested = Signal()
+    auto_lyric_toggled = Signal(bool)
+
     def __init__(self, player):
         super().__init__()
         self._player = player
@@ -95,6 +98,9 @@ class LyricWindow(QWidget):
         )
 
     def contextMenuEvent(self, event):
+        self._build_context_menu().exec(event.globalPos())
+
+    def _build_context_menu(self):
         menu = QMenu(self)
         menu.setStyleSheet(
             "QMenu { background: #1e1e2e; color: #cdd6f4; border: 1px solid #45475a; }"
@@ -103,6 +109,16 @@ class LyricWindow(QWidget):
 
         act_hide = menu.addAction("隐藏歌词窗口")
         act_hide.triggered.connect(self.hide)
+
+        menu.addSeparator()
+
+        m_lyric = menu.addMenu("🎤 歌词")
+        act_search = m_lyric.addAction("搜索 / 更换歌词…")
+        act_search.triggered.connect(self.search_lyric_requested.emit)
+        act_auto = m_lyric.addAction("自动下载缺失歌词")
+        act_auto.setCheckable(True)
+        act_auto.setChecked(bool(Config.get("auto_lyric", True)))
+        act_auto.toggled.connect(self.auto_lyric_toggled.emit)
 
         menu.addSeparator()
 
@@ -165,7 +181,7 @@ class LyricWindow(QWidget):
         act_top.setChecked(bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint))
         act_top.toggled.connect(self._toggle_top)
 
-        menu.exec(event.globalPos())
+        return menu
 
     def _set_lines(self, lines):
         Config.set("lyric_lines", lines)

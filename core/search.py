@@ -1,3 +1,4 @@
+import base64
 import json
 import re
 import time
@@ -166,6 +167,19 @@ def download_kugou(song_hash):
     return "", err or "酷狗未返回播放地址"
 
 
+def _decode_kugou_lyric(content):
+    """酷狗歌词接口返回 base64 的 lrc，少数情况直接返回明文。"""
+    if not content:
+        return ""
+    if content.lstrip().startswith("["):
+        return content
+    try:
+        dec = base64.b64decode(content).decode("utf-8", "ignore")
+    except Exception:
+        return ""
+    return dec if "[" in dec else ""
+
+
 def lyric_kugou(song_hash):
     s = _session(_KUGOU_MOBILE_UA)
     try:
@@ -173,16 +187,23 @@ def lyric_kugou(song_hash):
             f"https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&hash={song_hash}",
             timeout=10,
         )
-        candidates = resp.json().get("candidate", [])
+        candidates = (resp.json() or {}).get("candidates") or []
         if not candidates:
             return ""
-        lid = candidates[0]["id"]
-        lver = candidates[0]["ver"]
-        resp2 = s.get(
-            f"https://lyrics.kugou.com/download?ver=1&client=pc&id={lid}&fmt=lrc&charset=utf8&lver={lver}",
-            timeout=10,
-        )
-        return resp2.json().get("content", "")
+        best = candidates[0]
+        params = {
+            "ver": "1",
+            "client": "pc",
+            "fmt": "lrc",
+            "charset": "utf8",
+            "id": best.get("id") or "",
+        }
+        if best.get("accesskey"):
+            params["accesskey"] = best["accesskey"]
+        else:
+            params["lver"] = best.get("ver") or 0
+        resp2 = s.get("https://lyrics.kugou.com/download", params=params, timeout=10)
+        return _decode_kugou_lyric((resp2.json() or {}).get("content") or "")
     except Exception:
         return ""
 

@@ -15,6 +15,10 @@ dist2/
 
 # 运行时生成的本地配置（含会话信息，不上传）
 config.json
+library.json
+
+# 运行时日志
+*.log
 
 # 本地笔记
 简版提示词.txt

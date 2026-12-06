@@ -24,11 +24,13 @@ from PySide6.QtWidgets import (
 
 from core.config import Config
 from core.player import Player
+from core import lyric_fetch as lf
 from core.search import get_lyric
 from core.downloader import download_song
 from ui.appicon import make_app_icon
 from ui.lyric_window import LyricWindow
 from ui.library_window import LibraryWindow
+from ui.lyric_dialog import LyricDialog
 from ui.search_dialog import SearchDialog
 
 
@@ -69,7 +71,15 @@ class MainWindow(QWidget):
         self.player.ended.connect(self._on_ended)
         self.player.error_occurred.connect(self._on_play_error)
 
+        self._pending_title = ""
+        self._lyric_tried = set()
+        self._lyric_workers = []
+
         self._lyric_window = LyricWindow(self.player)
+        self._lyric_window.search_lyric_requested.connect(self._show_lyric_search)
+        self._lyric_window.auto_lyric_toggled.connect(
+            lambda on: Config.set("auto_lyric", bool(on))
+        )
         self._library_window = LibraryWindow()
         self._library_window.play_requested.connect(self._on_library_play)
 
@@ -116,7 +126,8 @@ class MainWindow(QWidget):
                 (s.get("title") for s in lib_songs if s["path"] == last_file), ""
             ) or os.path.splitext(os.path.basename(last_file))[0]
             self._scroll_text = name
-            self._load_lyric(last_file)
+            if not self._load_lyric(last_file):
+                self._auto_fetch_lyric(last_file, name)
             if last_file in lib:
                 self.player.set_playlist(lib, lib.index(last_file), autoplay=False)
         self._library_window.set_current(last_file or "")
@@ -218,6 +229,7 @@ class MainWindow(QWidget):
 
         menu.addAction("📚 曲库", self._show_library)
         menu.addAction("🔍 搜索下载", self._show_search)
+        menu.addAction("🎤 搜索歌词", self._show_lyric_search)
         self._act_lyric = menu.addAction("🎤 歌词窗口")
         self._act_lyric.setCheckable(True)
         self._act_lyric.triggered.connect(self._toggle_lyric)
@@ -431,8 +443,52 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
             self.player.save_state()   # 暂停/停止时把进度落盘
 
     def _on_track_changed(self, path):
-        """换歌时同步曲库高亮。"""
+        """换歌：同步标题文字、曲库高亮、最近播放与歌词。"""
         self._library_window.set_current(path)
+        title = self._pending_title or self._title_for(path)
+        self._set_title(title)
+        self._record_recent(path, title)
+        found = self._load_lyric(path)
+        if not found:
+            self._auto_fetch_lyric(path, title)
+        if getattr(self, "_tray", None) is not None:
+            self._tray.setToolTip(f"Az-Player-J · {title}")
+
+    def _title_for(self, path):
+        """曲库里查歌名，查不到退回文件名。"""
+        for s in Config.get("library_songs", []):
+            if s.get("path") == path:
+                return s.get("title") or os.path.splitext(os.path.basename(path))[0]
+        return os.path.splitext(os.path.basename(path))[0]
+
+    def _artist_for(self, path):
+        for s in Config.get("library_songs", []):
+            if s.get("path") == path:
+                return s.get("artist") or ""
+        return ""
+
+    def _auto_fetch_lyric(self, path, title):
+        """缺歌词时后台自动搜一份写到歌曲目录（匹配度不够则不落地）。"""
+        if not Config.get("auto_lyric", True) or not path or not os.path.exists(path):
+            return
+        if lf.find_lyric(path) or path in self._lyric_tried:
+            return
+        self._lyric_tried.add(path)
+        worker = lf.AutoLyricWorker(path, title, self._artist_for(path))
+        worker.done.connect(self._on_auto_lyric)
+        self._lyric_workers.append(worker)
+        worker.start()
+
+    def _on_auto_lyric(self, path, ok, message):
+        self._lyric_workers = [w for w in self._lyric_workers if w.isRunning()]
+        if not ok:
+            return
+        if self.player.current_file() == path:
+            self._load_lyric(path)
+        if getattr(self, "_tray", None) is not None:
+            self._tray.showMessage(
+                "已自动下载歌词", message, QSystemTrayIcon.MessageIcon.Information, 2500
+            )
 
     def _persist_playback(self):
         if self.player.is_playing():
@@ -457,12 +513,11 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
             self._btn_play.setText("▶")
 
     def play_file(self, path, title=""):
-        self.player.play_file(path)
-        name = title or os.path.splitext(os.path.basename(path))[0]
-        self._scroll_text = name
-        self._scroll_offset = 0
-        self._load_lyric(path)
-        self._record_recent(path, name)
+        self._pending_title = title
+        try:
+            self.player.play_file(path)   # 触发 _on_track_changed：标题/歌词/最近播放都在那里统一处理
+        finally:
+            self._pending_title = ""
 
     def _record_recent(self, path, title):
         """记录最近播放（去重，最多 30 条）。"""
@@ -477,14 +532,13 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
             self._tray.showMessage("播放错误", msg, QSystemTrayIcon.MessageIcon.Warning, 3000)
 
     def _load_lyric(self, path):
-        base = os.path.splitext(path)[0]
-        for ext in (".lrc", ".LRC"):
-            lrc_path = base + ext
-            if os.path.exists(lrc_path):
-                with open(lrc_path, "r", encoding="utf-8", errors="ignore") as f:
-                    self._lyric_window.set_lyric_text(f.read())
-                return
+        """加载同名 .lrc，返回是否找到。"""
+        text = lf.read_lyric(path) if path else ""
+        if text:
+            self._lyric_window.set_lyric_text(text)
+            return True
         self._lyric_window.clear_lyric()
+        return False
 
     def _on_library_play(self, title, paths, index):
         if paths and 0 <= index < len(paths):
@@ -533,6 +587,28 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
         dlg = SearchDialog()
         if dlg.exec() and dlg.selected_item:
             self._download(dlg.selected_item)
+
+    def _show_lyric_search(self):
+        """手动搜索/更换当前歌曲歌词。"""
+        path = self.player.current_file()
+        if not path or not os.path.exists(path):
+            self._set_title("❌ 先播放一首歌再搜歌词")
+            return
+        title = self._title_for(path)
+        artist = ""
+        for s in Config.get("library_songs", []):
+            if s.get("path") == path:
+                artist = s.get("artist", "")
+                break
+        dlg = LyricDialog(self, path, title, artist)
+        if dlg.exec() and dlg.saved_path:
+            self._load_lyric(path)
+            self._set_title(title)
+            if self._tray.isVisible():
+                self._tray.showMessage(
+                    "歌词已更新", os.path.basename(dlg.saved_path),
+                    QSystemTrayIcon.MessageIcon.Information, 2500,
+                )
 
     def _download(self, item):
         self._set_title(f"⬇{item.get('title', '')}")
@@ -765,6 +841,11 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
 
         m_set = menu.addMenu("⚙ 设置")
         m_set.addAction("下载目录", self._set_download_dir)
+        m_set.addAction("🎤 搜索/更换歌词", self._show_lyric_search)
+        act_auto = m_set.addAction("自动下载缺失歌词")
+        act_auto.setCheckable(True)
+        act_auto.setChecked(bool(Config.get("auto_lyric", True)))
+        act_auto.toggled.connect(lambda on: Config.set("auto_lyric", bool(on)))
         m_set.addAction("汽水登录凭证", self._show_qishui_cred)
         m_set.addAction("音量", self._show_volume_slider)
 
