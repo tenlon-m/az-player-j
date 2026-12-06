@@ -17,6 +17,17 @@
 - **状态固化**：音量、播放模式、窗口位置、透明度、下载目录等所有设置自动保存，下次启动自动恢复
 - **断点续播**：下次启动自动恢复上次播放的歌曲与进度
 
+## ⬇️ 下载成品（普通用户看这里）
+
+不用装 Python，直接下载单文件 exe 双击运行：
+
+**[👉 下载 Az-Player-J.exe（最新版）](https://github.com/tenlon-m/az-player-j/releases/latest)**
+
+- 文件约 58 MB，Windows 10/11 64 位免安装，绿色单文件
+- 首次运行会在 exe 同目录生成 `config.json`（设置）和 `library.json`（曲库），全部存本地
+- 首次启动可能触发 SmartScreen 提示，属未签名程序的正常现象，选「更多信息 → 仍要运行」即可
+- 历史版本见 [Releases](https://github.com/tenlon-m/az-player-j/releases)
+
 ## 📦 环境要求
 
 - Windows 10/11
@@ -27,7 +38,7 @@
 ### 源码运行
 
 ```powershell
-git clone https://github.com/tenlon-m/Az-Player-J.git
+git clone https://github.com/tenlon-m/az-player-j.git
 cd Az-Player-J
 pip install -r requirements.txt
 python main.py
