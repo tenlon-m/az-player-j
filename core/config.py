@@ -36,6 +36,14 @@ _DEFAULTS = {
     "qishui_sessionid": "",
     "qishui_x_helios": "",
     "qishui_x_medusa": "",
+    "video_volume": 100,
+    "video_rate": 1.0,
+    "video_on_top": False,
+    "video_dir": "",
+    "video_window_x": -1,
+    "video_window_y": -1,
+    "video_window_w": 900,
+    "video_window_h": 540,
 }
 
 # 曲库单独存 library.json，config.json 里不再保留这两个字段

@@ -82,6 +82,8 @@ class MainWindow(QWidget):
         )
         self._library_window = LibraryWindow()
         self._library_window.play_requested.connect(self._on_library_play)
+        self._video_window = None
+        self.setAcceptDrops(True)
 
         self._build_ui()
         self._build_tray()
@@ -229,6 +231,7 @@ class MainWindow(QWidget):
 
         menu.addAction("📚 曲库", self._show_library)
         menu.addAction("🔍 搜索下载", self._show_search)
+        menu.addAction("🎬 打开视频…", self._open_video)
         menu.addAction("🎤 搜索歌词", self._show_lyric_search)
         self._act_lyric = menu.addAction("🎤 歌词窗口")
         self._act_lyric.setCheckable(True)
@@ -588,6 +591,82 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
         if dlg.exec() and dlg.selected_item:
             self._download(dlg.selected_item)
 
+    def _open_video(self, path=None):
+        """打开视频弹窗；未指定路径时让用户选文件。"""
+        from core import video as vlib
+
+        if not vlib.available():
+            from PySide6.QtGui import QDesktopServices
+            from PySide6.QtCore import QUrl
+            from PySide6.QtWidgets import QMessageBox
+
+            box = QMessageBox(self)
+            box.setWindowTitle("需要视频组件")
+            box.setText("播放视频需要 libVLC 组件，当前未找到。")
+            box.setInformativeText(vlib.requirement_hint())
+            btn = box.addButton("打开下载页", QMessageBox.ButtonRole.ActionRole)
+            box.addButton("知道了", QMessageBox.ButtonRole.AcceptRole)
+            box.exec()
+            if box.clickedButton() is btn:
+                QDesktopServices.openUrl(
+                    QUrl("https://github.com/tenlon-m/az-player-j/releases/latest")
+                )
+            return
+
+        if not path:
+            start = Config.get("video_dir", "") or os.path.expanduser("~")
+            exts = " ".join("*" + e for e in sorted(vlib.VIDEO_EXTS))
+            path, _ = QFileDialog.getOpenFileName(
+                self, "打开视频", start,
+                f"视频文件 ({exts});;所有文件 (*.*)",
+            )
+            if not path:
+                return
+            Config.set("video_dir", os.path.dirname(path))
+
+        if not os.path.exists(path):
+            self._set_title("❌ 视频文件不存在")
+            return
+
+        # 避免音乐和视频两路声音叠在一起
+        try:
+            if self.player.is_playing():
+                self.player.pause()
+        except Exception:
+            pass
+
+        if self._video_window is None:
+            from ui.video_window import VideoWindow
+
+            self._video_window = VideoWindow()
+        self._video_window.open_path(path)
+
+    def dragEnterEvent(self, event):
+        from core import video as vlib
+
+        for url in event.mimeData().urls():
+            p = url.toLocalFile()
+            if p and (vlib.is_video(p) or vlib.is_audio(p)):
+                event.acceptProposedAction()
+                return
+        event.ignore()
+
+    def dropEvent(self, event):
+        from core import video as vlib
+
+        for url in event.mimeData().urls():
+            p = url.toLocalFile()
+            if not p:
+                continue
+            if vlib.is_video(p):
+                self._open_video(p)
+                event.acceptProposedAction()
+                return
+            if vlib.is_audio(p):
+                self.play_file(p)
+                event.acceptProposedAction()
+                return
+
     def _show_lyric_search(self):
         """手动搜索/更换当前歌曲歌词。"""
         path = self.player.current_file()
@@ -838,6 +917,7 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
         m_lib.addAction("扫描曲库", self._library_window._scan)
 
         menu.addAction("🔍 搜索下载", self._show_search)
+        menu.addAction("🎬 打开视频…", self._open_video)
 
         m_set = menu.addMenu("⚙ 设置")
         m_set.addAction("下载目录", self._set_download_dir)
@@ -935,6 +1015,8 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
         Config.set("lyric_window_y", self._lyric_window.y())
         self._lyric_window.close()
         self._library_window.close()
+        if self._video_window is not None:
+            self._video_window.close()
         self._tray.hide()
         dl = getattr(self, "_dl_thread", None)
         if dl is not None and dl.isRunning():

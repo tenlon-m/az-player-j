@@ -16,6 +16,7 @@
 - **窗口行为**：鼠标拖动任意空白区移动、屏幕边缘吸附、靠边自动隐藏（隐藏后边缘留有小亮条提示）、置顶开关
 - **状态固化**：音量、播放模式、窗口位置、透明度、下载目录等所有设置自动保存，下次启动自动恢复
 - **断点续播**：下次启动自动恢复上次播放的歌曲与进度
+- **视频播放**：libVLC 内核，mp4/mkv/avi/mov/flv/wmv/ts/webm/rmvb 等全格式弹窗播放，支持全屏、倍速、内嵌字幕与多音轨
 
 ## ⬇️ 下载成品（普通用户看这里）
 
@@ -23,10 +24,14 @@
 
 **[👉 下载 Az-Player-J.exe（最新版）](https://github.com/tenlon-m/az-player-j/releases/latest)**
 
-- 文件约 58 MB，Windows 10/11 64 位免安装，绿色单文件
+- 文件约 57 MB，Windows 10/11 64 位免安装，绿色单文件
 - 首次运行会在 exe 同目录生成 `config.json`（设置）和 `library.json`（曲库），全部存本地
 - 首次启动可能触发 SmartScreen 提示，属未签名程序的正常现象，选「更多信息 → 仍要运行」即可
 - 历史版本见 [Releases](https://github.com/tenlon-m/az-player-j/releases)
+
+**想用视频功能**：再下载同一 Release 里的 `libvlc-win64.zip`，解压后得到 `libvlc` 文件夹，
+放到 exe 同目录（结构为 `Az-Player-J.exe` + `libvlc\win-x64\libvlc.dll`），重启即可播放视频。
+不装也能正常听歌，只放音乐的用户可以忽略。
 
 ## 📦 环境要求
 

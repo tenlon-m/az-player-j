@@ -35,6 +35,17 @@ QToolTip {
     window = MainWindow()
     window.show()
 
+    # 支持命令行/文件关联打开：Az-Player-J.exe "D:\video.mp4" / "D:\song.mp3"
+    if len(sys.argv) > 1:
+        target = sys.argv[1].strip('"').strip()
+        if os.path.isfile(target):
+            from core import video as vlib
+
+            if vlib.is_video(target):
+                window._open_video(target)
+            else:
+                window.play_file(target)
+
     sys.exit(app.exec())
 
 

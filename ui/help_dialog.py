@@ -218,6 +218,35 @@ Windows 11 还需在「设置 → 个性化 → 任务栏 → 系统托盘图标
 """)
 
 
+_VIDEO = _page(r"""
+<h3>怎么打开视频</h3>
+<p>三个入口：主窗口右键 → <b>🎬 打开视频…</b>；托盘菜单 → <b>🎬 打开视频…</b>；
+或者直接把视频文件<b>拖到主窗口上</b>（拖音频则是换歌播放）。<br>
+也可以用命令行/文件关联打开：<code>Az-Player-J.exe "D:\video.mp4"</code>。</p>
+<p>视频在<b>独立弹窗</b>里播放，不会挤压 200×44 的迷你条。打开视频时会自动暂停正在放的歌，避免两路声音叠在一起。
+支持 mp4 / mkv / avi / mov / flv / wmv / ts / webm / rmvb / mpg 等常见格式与内嵌字幕、多音轨。</p>
+
+<h3>操作方式</h3>
+<ul>
+<li><b>空格</b> 播放 / 暂停，<b>F</b> 或双击画面 全屏，<b>Esc</b> 退出全屏 / 关闭窗口</li>
+<li><b>← / →</b> 后退 / 前进 5 秒，<b>↑ / ↓</b> 音量加减，<b>M</b> 静音</li>
+<li>底部控制条：进度拖动、音量、倍速（0.5x~2.0x）、打开、置顶、全屏</li>
+<li>窗口大小、位置、音量和倍速都会记住，下次打开沿用</li>
+</ul>
+
+<h3>提示「需要视频组件」怎么办</h3>
+<p>播放内核是 libVLC，需要一份运行库，程序按以下顺序查找：<br>
+1) 环境变量 <code>AZPLAYER_VLC_DIR</code>；<br>
+2) 程序目录下的 <code>libvlc\win-x64</code>（便携包，推荐）；<br>
+3) <code>%LOCALAPPDATA%\AzPlayerJ\libvlc</code>；<br>
+4) 已安装的 VLC 播放器（64 位）。</p>
+<p>最省事的是把 <b>libvlc 便携包</b>解压到程序目录，形成：<br>
+<code>Az-Player-J.exe</code> + <code>libvlc\win-x64\libvlc.dll</code> + <code>libvlc\win-x64\plugins\</code><br>
+放好后无需设置，重启程序即可。也可以直接安装 VLC 3.x 64 位，程序会自动识别。</p>
+<p><b>只放音乐不放视频？</b>不装 libVLC 也能正常用，只有点「打开视频」时才会提示缺组件，其余功能不受影响。</p>
+""")
+
+
 class HelpDialog(QDialog):
     """用户手册：帮助 → 用户手册。"""
 
@@ -225,6 +254,7 @@ class HelpDialog(QDialog):
         ("quick", "快速上手", _QUICK),
         ("library", "曲库管理", _LIBRARY),
         ("search", "搜索与下载", _SEARCH),
+        ("video", "视频播放", _VIDEO),
         ("qishui", "汽水凭证", _QISHUI),
         ("faq", "常见问题", _FAQ),
     ]
