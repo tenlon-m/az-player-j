@@ -18,9 +18,10 @@ from PySide6.QtWidgets import (
 )
 
 from core.config import Config
-from core.search import parse_qishui_track_id, platform_name, search_platform
+from core.search import available_platforms, parse_qishui_track_id, platform_name, search_platform
 from core.downloader import download_song
 from ui.qishui_dialog import QishuiDialog
+from ui.source_dialog import SourceDialog
 
 
 class _SearchThread(QThread):
@@ -72,9 +73,7 @@ class SearchDialog(QDialog):
 
         top = QHBoxLayout()
         self._platform = QComboBox()
-        self._platform.addItem("网易云", "netease")
-        self._platform.addItem("酷狗", "kugou")
-        self._platform.addItem("汽水", "qishui")
+        self._fill_platforms()
         self._platform.currentIndexChanged.connect(lambda _=0: self._on_platform_changed())
         self._keyword = QLineEdit()
         self._keyword.setPlaceholderText("输入歌曲名或歌手名...")
@@ -86,10 +85,14 @@ class SearchDialog(QDialog):
         self._btn_cred.setToolTip("汽水音乐登录凭证（sessionid / Cookie）")
         self._btn_cred.clicked.connect(self._open_cred)
         self._btn_cred.setVisible(False)
+        self._btn_sources = QPushButton("音源")
+        self._btn_sources.setToolTip("音源管理：启用平台、测试可用性、更新接口规则")
+        self._btn_sources.clicked.connect(self._open_sources)
         top.addWidget(self._platform)
         top.addWidget(self._keyword, 1)
         top.addWidget(self._btn_search)
         top.addWidget(self._btn_cred)
+        top.addWidget(self._btn_sources)
         layout.addLayout(top)
 
         self._status = QLabel("准备就绪")
@@ -134,8 +137,29 @@ class SearchDialog(QDialog):
 
     # ─── 搜索 ───
 
+    def _fill_platforms(self):
+        current = self._platform.currentData() or Config.get("last_platform") or "netease"
+        self._platform.blockSignals(True)
+        self._platform.clear()
+        for key, name in available_platforms():
+            self._platform.addItem(name, key)
+        idx = self._platform.findData(current)
+        self._platform.setCurrentIndex(idx if idx >= 0 else 0)
+        self._platform.blockSignals(False)
+
+    def _open_sources(self):
+        dlg = SourceDialog(self)
+        dlg.exec()
+        if dlg.changed():
+            self._fill_platforms()
+            self._on_platform_changed()
+            self._status.setText("音源设置已更新")
+
     def _on_platform_changed(self):
-        is_qishui = self._platform.currentData() == "qishui"
+        key = self._platform.currentData()
+        if key:
+            Config.set("last_platform", key)
+        is_qishui = key == "qishui"
         self._btn_cred.setVisible(is_qishui)
         self._btn_link.setVisible(is_qishui)
         if is_qishui and not (Config.get("qishui_sessionid") or "").strip():
@@ -209,11 +233,14 @@ class SearchDialog(QDialog):
 
     @staticmethod
     def _availability(item):
-        if item.get("platform") == "kugou":
+        p = item.get("platform")
+        if p == "kugou":
             pay = item.get("pay_type")
             priv = item.get("privilege")
             if pay in (2, 3) or priv == 10:
                 return "需付费"
+            return "可下"
+        if p == "kuwo":
             return "可下"
         return ""
 

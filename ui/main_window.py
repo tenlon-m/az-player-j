@@ -238,6 +238,7 @@ class MainWindow(QWidget):
         self._act_lyric.triggered.connect(self._toggle_lyric)
         menu.addSeparator()
         menu.addAction("⚙ 汽水登录凭证", self._show_qishui_cred)
+        menu.addAction("🎛 音源管理", self._show_sources)
         menu.addAction("📖 用户手册", lambda: self._show_help())
         menu.addSeparator()
         menu.addAction("退出", self._quit)
@@ -591,6 +592,11 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
         if dlg.exec() and dlg.selected_item:
             self._download(dlg.selected_item)
 
+    def _show_sources(self):
+        from ui.source_dialog import SourceDialog
+
+        SourceDialog(self).exec()
+
     def _open_video(self, path=None):
         """打开视频弹窗；未指定路径时让用户选文件。"""
         from core import video as vlib
@@ -927,6 +933,7 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
         act_auto.setChecked(bool(Config.get("auto_lyric", True)))
         act_auto.toggled.connect(lambda on: Config.set("auto_lyric", bool(on)))
         m_set.addAction("汽水登录凭证", self._show_qishui_cred)
+        m_set.addAction("🎛 音源管理", self._show_sources)
         m_set.addAction("音量", self._show_volume_slider)
 
         m_help = menu.addMenu("📖 帮助")

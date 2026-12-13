@@ -94,13 +94,15 @@ _LIBRARY = _page("""
 """)
 
 _SEARCH = _page("""
-<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">三个平台能做什么</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">四个平台能做什么</p>
 <table cellpadding="6" style="border-collapse:collapse;">
 <tr><td><b>平台</b></td><td><b>搜索</b></td><td><b>下载</b></td></tr>
 <tr><td>网易云</td><td>可用</td><td>仅无版权限制的歌曲可下，会员曲会提示原因</td></tr>
 <tr><td>酷狗</td><td>可用</td><td>免费曲可下；带「需付费」标记的会员曲下不了</td></tr>
+<tr><td>酷我</td><td>可用，无需登录</td><td>128k mp3 直链，免登录、免签名，成功率最高</td></tr>
 <tr><td>汽水</td><td>受限（需登录凭证 + App 风控签名）</td><td>「链接下载」粘分享链接最稳，能带歌词；搜索被拦时会弹窗提示改酷狗</td></tr>
 </table>
+<p>平台可以按需启用/停用，接口地址也能远程更新，详见手册的「音源管理」页。</p>
 <p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">搜索结果里的「可下载」列</p>
 <p>酷狗结果会提前标注 <b>需付费</b> 或 <b>可下</b>，避免下完才发现要会员。汽水结果不标注（能否下要看该曲在汽水的版权状态）。</p>
 <p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">下载方式</p>
@@ -247,6 +249,45 @@ _VIDEO = _page(r"""
 """)
 
 
+_SOURCES = _page(r"""
+<h3>四个音源</h3>
+<ul>
+<li><b>网易云</b>：官方公开接口，免费曲可直接下；版权曲会返回「需会员」。</li>
+<li><b>酷狗</b>：移动端播放接口，免费曲直链可下；付费/会员曲会被拦。</li>
+<li><b>酷我</b>：搜索走老版搜索接口，播放地址走 convert_url 接口，<b>无需登录</b>，
+128k mp3 直链基本都能下（目前四个平台里下歌成功率最高）。</li>
+<li><b>汽水</b>：搜索用 LunaPC 官方接口，需要登录 Cookie，且受签名风控影响；
+下载走分享页直链，不需要登录。</li>
+</ul>
+
+<h3>音源管理窗口</h3>
+<p>入口：托盘菜单 → <b>🎛 音源管理</b>；或主窗口右键 → <b>设置 → 🎛 音源管理</b>；
+搜索窗口右上角也有 <b>音源</b> 按钮。</p>
+<ul>
+<li><b>启用/停用</b>：勾选后才会出现在搜索窗口的平台下拉框里。</li>
+<li><b>测试全部</b>：对每个勾选的平台搜一首，并试着解析首条结果的下载直链。<br>
+显示「✅ 可用 · 直链正常」才是真的能下；只有搜索结果、解析不到直链的会标 ⚠。</li>
+<li><b>更新接口规则</b>：从 GitHub 拉最新的接口地址清单（<code>rules/sources.json</code>），
+保存到本地 <code>rules_cache.json</code>，下次启动沿用。</li>
+<li><b>汽水凭证</b>：粘贴 sessionid 或整串 Cookie，点「保存并测试」立即验证。</li>
+</ul>
+
+<h3>规则自动更新能修什么、不能修什么</h3>
+<p>能修：<b>接口地址、参数、域名变了</b>（例如某个平台换了搜索地址、播放地址）。
+这类问题只要仓库里改一行，用户点一次「更新接口规则」就好，不用重新装程序。</p>
+<p>修不了：<b>签名算法 / 加密参数</b>变了（汽水的 X-Medusa、QQ 音乐的 vkey 这类）。
+这需要重新逆向代码，只能等新版本。所以「完全自动自我修复」并不现实，
+本程序做到的是：规则可远程更新 + 一键自检 + 明确的失败原因，让人一眼看出问题在哪。</p>
+
+<h3>失败原因怎么看</h3>
+<ul>
+<li>「接口返回 HTTP 4xx/5xx」：地址或风控变了 → 先点「更新接口规则」。</li>
+<li>「需付费/会员」：平台版权限制，换平台搜同一首歌。</li>
+<li>「返回格式无法解析」：接口结构变了，属于需要改代码的情况。</li>
+</ul>
+""")
+
+
 class HelpDialog(QDialog):
     """用户手册：帮助 → 用户手册。"""
 
@@ -254,6 +295,7 @@ class HelpDialog(QDialog):
         ("quick", "快速上手", _QUICK),
         ("library", "曲库管理", _LIBRARY),
         ("search", "搜索与下载", _SEARCH),
+        ("sources", "音源管理", _SOURCES),
         ("video", "视频播放", _VIDEO),
         ("qishui", "汽水凭证", _QISHUI),
         ("faq", "常见问题", _FAQ),

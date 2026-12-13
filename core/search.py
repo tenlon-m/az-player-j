@@ -1,10 +1,13 @@
+import ast
 import base64
+import html
 import json
 import re
 import time
 
 import requests
 
+from core import rules
 from core.config import Config
 
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
@@ -22,7 +25,7 @@ def search_netease(keyword, limit=30):
     s = _session()
     try:
         resp = s.post(
-            "https://music.163.com/api/search/get",
+            rules.endpoint("netease_search"),
             data={"s": keyword, "type": 1, "offset": 0, "limit": limit},
             headers={"Referer": "https://music.163.com/"},
             timeout=10,
@@ -51,7 +54,7 @@ def download_netease(song_id):
     for br in (320000, 192000, 128000):
         try:
             resp = s.get(
-                f"https://music.163.com/song/media/outer/url?id={song_id}",
+                f"{rules.endpoint('netease_song_outer')}?id={song_id}",
                 allow_redirects=True,
                 stream=True,
                 timeout=10,
@@ -67,7 +70,7 @@ def download_netease(song_id):
             reason = f"网易云直链异常：{e}"
     try:
         resp = s.post(
-            "https://music.163.com/api/song/enhance/player/url",
+            rules.endpoint("netease_song_url_api"),
             data={"ids": f"[{song_id}]", "br": 320000},
             headers={"Referer": "https://music.163.com/"},
             timeout=10,
@@ -85,7 +88,7 @@ def lyric_netease(song_id):
     s = _session()
     try:
         resp = s.get(
-            "https://music.163.com/api/song/lyric",
+            rules.endpoint("netease_lyric"),
             params={"id": song_id, "lv": 1, "kv": 1, "tv": -1},
             headers={"Referer": "https://music.163.com/"},
             timeout=10,
@@ -107,7 +110,7 @@ def search_kugou(keyword, limit=30):
     s = _session()
     try:
         resp = s.get(
-            "https://mobiles.kugou.com/api/v3/search/song",
+            rules.endpoint("kugou_search"),
             params={"keyword": keyword, "page": 1, "pagesize": limit, "showtype": 10},
             timeout=10,
         )
@@ -143,7 +146,7 @@ def download_kugou(song_hash):
     s = _session(_KUGOU_MOBILE_UA)
     try:
         resp = s.get(
-            "https://m.kugou.com/app/i/getSongInfo.php",
+            rules.endpoint("kugou_play"),
             params={"cmd": "playInfo", "hash": song_hash},
             headers={"Referer": "https://m.kugou.com/"},
             timeout=10,
@@ -184,7 +187,8 @@ def lyric_kugou(song_hash):
     s = _session(_KUGOU_MOBILE_UA)
     try:
         resp = s.get(
-            f"https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&hash={song_hash}",
+            rules.endpoint("kugou_lyric_search"),
+            params={"ver": 1, "man": "yes", "client": "mobi", "hash": song_hash},
             timeout=10,
         )
         candidates = (resp.json() or {}).get("candidates") or []
@@ -202,7 +206,7 @@ def lyric_kugou(song_hash):
             params["accesskey"] = best["accesskey"]
         else:
             params["lver"] = best.get("ver") or 0
-        resp2 = s.get("https://lyrics.kugou.com/download", params=params, timeout=10)
+        resp2 = s.get(rules.endpoint("kugou_lyric_download"), params=params, timeout=10)
         return _decode_kugou_lyric((resp2.json() or {}).get("content") or "")
     except Exception:
         return ""
@@ -318,7 +322,7 @@ def search_qishui(keyword, limit=30, cookie=None):
     )
     try:
         resp = _session(_QISHUI_LUNA_UA).get(
-            "https://api.qishui.com/luna/pc/search/track",
+            rules.endpoint("qishui_search"),
             params=params,
             headers=_qishui_sign_headers(cookie),
             timeout=15,
@@ -406,7 +410,7 @@ def qishui_share_page(track_id):
     }
     try:
         resp = _session(_QISHUI_SHARE_UA).get(
-            f"https://music.douyin.com/qishui/share/track?track_id={tid}",
+            f"{rules.endpoint('qishui_share')}?track_id={tid}",
             headers=headers,
             timeout=15,
         )
@@ -486,15 +490,179 @@ def parse_qishui_track_id(text):
     return ""
 
 
+# ────────────────────── 酷我 ──────────────────────
+# 搜索走 search.kuwo.cn/r.s（老接口，返回单引号风格的数据，用 ast.literal_eval 解析）；
+# 播放地址走 antiserver 的 convert_url 接口，免登录、免签名，返回 128k mp3 直链。
+# 酷我新版 web 歌词接口已封（返回 "The request is illegal!"），歌词改由酷狗兜底。
+
+_KUWO_HEADERS = {"Referer": "https://www.kuwo.cn/"}
+
+
+def _kuwo_text(value):
+    return html.unescape(str(value or "")).replace("\xa0", " ").strip()
+
+
+def search_kuwo(keyword, limit=30):
+    keyword = (keyword or "").strip()
+    if not keyword:
+        return [], "关键词为空"
+    s = _session()
+    try:
+        resp = s.get(
+            rules.endpoint("kuwo_search"),
+            params={
+                "all": keyword,
+                "ft": "music",
+                "itemset": "web_2013",
+                "client": "kt",
+                "pn": 0,
+                "rn": max(1, int(limit)),
+                "rformat": "json",
+                "encoding": "utf8",
+            },
+            headers=_KUWO_HEADERS,
+            timeout=10,
+        )
+        if resp.status_code != 200:
+            return [], f"酷我接口返回 HTTP {resp.status_code}"
+        text = (resp.text or "").strip()
+    except Exception as e:
+        return [], f"酷我接口异常：{e}"
+
+    data = None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        try:
+            data = ast.literal_eval(text)
+        except Exception:
+            return [], "酷我搜索返回格式无法解析（接口可能已变更）"
+
+    songs = []
+    for it in data.get("abslist") or []:
+        if not isinstance(it, dict):
+            continue
+        rid = _kuwo_text(it.get("MUSICRID")).replace("MUSIC_", "")
+        if not rid:
+            continue
+        try:
+            duration = int(float(it.get("DURATION") or 0)) * 1000
+        except (TypeError, ValueError):
+            duration = 0
+        songs.append(
+            {
+                "platform": "kuwo",
+                "song_id": rid,
+                "title": _kuwo_text(it.get("SONGNAME")) or "未知歌曲",
+                "artist": _kuwo_text(it.get("ARTIST")) or "未知歌手",
+                "album": _kuwo_text(it.get("ALBUM")),
+                "duration": duration,
+            }
+        )
+    if not songs:
+        return [], "酷我未返回匹配歌曲"
+    return songs, ""
+
+
+def download_kuwo(song_id):
+    rid = str(song_id or "").strip()
+    if not rid:
+        return "", "缺少酷我歌曲 id"
+    if not rid.upper().startswith("MUSIC_"):
+        rid = "MUSIC_" + rid
+    s = _session()
+    try:
+        resp = s.get(
+            rules.endpoint("kuwo_play"),
+            params={"type": "convert_url", "format": "mp3", "response": "url", "rid": rid},
+            headers=_KUWO_HEADERS,
+            timeout=10,
+        )
+        if resp.status_code != 200:
+            return "", f"酷我播放接口返回 HTTP {resp.status_code}"
+        url = (resp.text or "").strip()
+    except Exception as e:
+        return "", f"酷我播放接口异常：{e}"
+    if url.startswith("http"):
+        return url, ""
+    if "res not found" in url.lower() or "not found" in url.lower():
+        return "", "酷我版权限制：该曲无版权或需会员"
+    return "", url or "酷我未返回播放地址"
+
+
+def lyric_kuwo(song_id):
+    """酷我歌词接口已封，返回空串交由 lyric_by_keyword 用酷狗兜底。"""
+    return ""
+
+
+def lyric_by_keyword(title, artist=""):
+    """按「歌名 + 歌手」到酷狗找歌词（给没有歌词接口的平台兜底）。"""
+    title = (title or "").strip()
+    if not title:
+        return ""
+    keyword = f"{title} {artist}".strip() if artist else title
+    songs, _reason = search_kugou(keyword, limit=5)
+    for song in songs[:3]:
+        try:
+            text = lyric_kugou(song.get("song_id", ""))
+        except Exception:
+            text = ""
+        if (text or "").strip():
+            return text
+    return ""
+
+
 # ────────────────────── 统一接口 ──────────────────────
 
-_PLATFORMS = {
-    "netease": (search_netease, download_netease, lyric_netease),
-    "kugou": (search_kugou, download_kugou, lyric_kugou),
-    "qishui": (search_qishui, download_qishui, lyric_qishui),
+_PLATFORM_ORDER = ["netease", "kugou", "kuwo", "qishui"]
+
+_PLATFORM_NAMES = {
+    "netease": "网易云",
+    "kugou": "酷狗",
+    "kuwo": "酷我",
+    "qishui": "汽水",
 }
 
-_PLATFORM_NAMES = {"netease": "网易云", "kugou": "酷狗", "qishui": "汽水"}
+# (搜索, 解析直链, 歌词) —— 后两者接收整条歌曲 dict，方便带额外字段
+_PLATFORMS = {
+    "netease": (
+        search_netease,
+        lambda item: download_netease(item.get("song_id", "")),
+        lambda item: lyric_netease(item.get("song_id", "")),
+    ),
+    "kugou": (
+        search_kugou,
+        lambda item: download_kugou(item.get("song_id", "")),
+        lambda item: lyric_kugou(item.get("song_id", "")),
+    ),
+    "kuwo": (
+        search_kuwo,
+        lambda item: download_kuwo(item.get("song_id", "")),
+        lambda item: lyric_kuwo(item.get("song_id", "")),
+    ),
+    "qishui": (
+        search_qishui,
+        lambda item: download_qishui(item.get("song_id", "")),
+        lambda item: lyric_qishui(item.get("song_id", "")),
+    ),
+}
+
+
+def all_platforms():
+    """全部平台 [(key, 中文名)]，按界面展示顺序。"""
+    return [(k, _PLATFORM_NAMES[k]) for k in _PLATFORM_ORDER]
+
+
+def enabled_platforms():
+    """用户在「音源管理」里勾选启用的平台；未设置则全部启用。"""
+    saved = Config.get("enabled_platforms") or []
+    if not isinstance(saved, list) or not saved:
+        saved = list(_PLATFORM_ORDER)
+    return [k for k in _PLATFORM_ORDER if k in saved]
+
+
+def available_platforms():
+    return [(k, _PLATFORM_NAMES[k]) for k in enabled_platforms()]
 
 
 def search_platform(platform, keyword):
@@ -508,7 +676,7 @@ def search_platform(platform, keyword):
 
 
 def search_all(keyword, platforms=None):
-    platforms = platforms or list(_PLATFORMS.keys())
+    platforms = platforms or enabled_platforms()
     results = []
     for p in platforms:
         results.extend(search_platform(p, keyword)[0])
@@ -524,7 +692,7 @@ def resolve_download(item):
     p = item.get("platform", "")
     if p in _PLATFORMS:
         try:
-            return _PLATFORMS[p][1](item.get("song_id", ""))
+            return _PLATFORMS[p][1](item)
         except Exception as e:
             return "", f"解析异常：{e}"
     return "", f"未知平台：{p or '空'}"
@@ -535,11 +703,55 @@ def get_download_url(item):
 
 
 def get_lyric(item):
+    """取歌词；平台自身没有歌词接口时用酷狗按歌名兜底。"""
     p = item.get("platform", "")
+    text = ""
     if p in _PLATFORMS:
-        return _PLATFORMS[p][2](item.get("song_id", ""))
+        try:
+            text = _PLATFORMS[p][2](item) or ""
+        except Exception:
+            text = ""
+    if (text or "").strip():
+        return text
+    if p != "kugou":
+        return lyric_by_keyword(item.get("title", ""), item.get("artist", ""))
     return ""
 
 
 def platform_name(key):
     return _PLATFORM_NAMES.get(key, key)
+
+
+def test_platform(platform, keyword="周杰伦"):
+    """健康自检：搜索 + 解析直链（前 3 首里有一首能解析就算可用）。"""
+    start = time.time()
+    songs, err = search_platform(platform, keyword)
+    if not songs:
+        return {
+            "platform": platform,
+            "ok": False,
+            "count": 0,
+            "cost": round(time.time() - start, 1),
+            "msg": err or "没有搜索结果",
+        }
+    last_err = ""
+    for song in songs[:3]:
+        url, derr = resolve_download(song)
+        if url:
+            return {
+                "platform": platform,
+                "ok": True,
+                "count": len(songs),
+                "cost": round(time.time() - start, 1),
+                "msg": "",
+                "sample": f"{song.get('title', '')} - {song.get('artist', '')}",
+            }
+        last_err = derr
+    return {
+        "platform": platform,
+        "ok": False,
+        "count": len(songs),
+        "cost": round(time.time() - start, 1),
+        "msg": last_err or "前 3 首均解析不到直链",
+        "sample": f"{songs[0].get('title', '')} - {songs[0].get('artist', '')}",
+    }

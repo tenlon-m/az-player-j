@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "updated": "2026-12-13",
+  "note": "各音源接口地址。某个平台失效时改这里，客户端点「音源管理 → 更新接口规则」即可生效，无需重新打包。",
+  "endpoints": {
+    "netease_search": "https://music.163.com/api/search/get",
+    "netease_song_outer": "https://music.163.com/song/media/outer/url",
+    "netease_song_url_api": "https://music.163.com/api/song/enhance/player/url",
+    "netease_lyric": "https://music.163.com/api/song/lyric",
+    "kugou_search": "https://mobiles.kugou.com/api/v3/search/song",
+    "kugou_play": "https://m.kugou.com/app/i/getSongInfo.php",
+    "kugou_lyric_search": "https://krcs.kugou.com/search",
+    "kugou_lyric_download": "https://lyrics.kugou.com/download",
+    "kuwo_search": "https://search.kuwo.cn/r.s",
+    "kuwo_play": "https://antiserver.kuwo.cn/anti.s",
+    "qishui_search": "https://api.qishui.com/luna/pc/search/track",
+    "qishui_share": "https://music.douyin.com/qishui/share/track"
+  }
+}

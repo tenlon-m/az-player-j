@@ -36,6 +36,10 @@ _DEFAULTS = {
     "qishui_sessionid": "",
     "qishui_x_helios": "",
     "qishui_x_medusa": "",
+    # 音源：启用的平台、上次选择、规则自动更新
+    "enabled_platforms": [],
+    "last_platform": "netease",
+    "rules_auto_update": True,
     "video_volume": 100,
     "video_rate": 1.0,
     "video_on_top": False,

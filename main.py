@@ -35,6 +35,17 @@ QToolTip {
     window = MainWindow()
     window.show()
 
+    # 后台检查音源接口规则是否有更新（一天一次，失败静默，不影响启动）
+    try:
+        if Config.get("rules_auto_update", True):
+            from PySide6.QtCore import QTimer
+
+            from core import rules
+
+            QTimer.singleShot(4000, lambda: rules.maybe_refresh_async())
+    except Exception:
+        pass
+
     # 支持命令行/文件关联打开：Az-Player-J.exe "D:\video.mp4" / "D:\song.mp3"
     if len(sys.argv) > 1:
         target = sys.argv[1].strip('"').strip()

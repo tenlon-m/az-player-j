@@ -98,10 +98,33 @@ python -m PyInstaller --onefile --noconsole --name Az-Player-J --icon resources/
 
 ### 搜索下载
 
-1. 选择平台（网易云 / 酷狗 / 汽水），输入歌名或歌手，回车或点击"搜索"
+1. 选择平台（网易云 / 酷狗 / 酷我 / 汽水），输入歌名或歌手，回车或点击"搜索"
 2. 勾选需要的歌曲（支持全选/反选），点击"下载"
 3. 可自定义保存路径（自动记忆）；单首下载后自动尝试获取歌词保存为同名 .lrc
 4. 下载完成后可在曲库中扫描到
+
+### 音源管理
+
+托盘菜单 / 主窗口右键 → **🎛 音源管理**，或搜索窗口右上角"音源"按钮：
+
+- **启用 / 停用平台**：只保留自己常用的，搜索窗口下拉框随之变化
+- **测试全部**：每个平台搜一首并尝试解析下载直链，能出直链才显示 ✅（
+  只有搜索结果、拿不到直链的标 ⚠ 并给出原因）
+- **更新接口规则**：从仓库拉取最新的 `rules/sources.json`，缓存在本地
+  `rules_cache.json`，隔天自动检查一次
+- **汽水凭证**：粘贴 sessionid 或整串 Cookie，一键验证
+
+**规则能修什么**：接口地址 / 域名 / 参数变了 → 改 `rules/sources.json` 即可远程修复。
+**修不了**：签名算法与加密参数变了（汽水 X-Medusa、QQ vkey 之类），那需要重新逆向代码、发新版本。
+
+各平台现状：
+
+| 平台 | 搜索 | 下载 | 说明 |
+|---|---|---|---|
+| 网易云 | ✅ | ⚠ 部分 | 无版权限制的曲子可下，会员曲提示原因 |
+| 酷狗 | ✅ | ⚠ 部分 | 免费曲可下，付费曲被拦 |
+| 酷我 | ✅ | ✅ | 免登录、免签名，128k mp3 直链，成功率最高 |
+| 汽水 | ⚠ | ⚠ | 搜索需登录 Cookie 且受签名风控；下载走分享页直链最稳 |
 
 ### 歌词窗口
 
@@ -127,7 +150,10 @@ python -m PyInstaller --onefile --noconsole --name Az-Player-J --icon resources/
 | `neon_border` | 科技感边框开关 |
 | `edge_hide` | 靠边自动隐藏 |
 | `recent_played` | 最近播放记录 |
-| `qishui_sessionid` | 汽水音乐会话（自动维护，勿手动修改） |
+| `qishui_sessionid` | 汽水音乐登录凭证（sessionid 或整串 Cookie） |
+| `enabled_platforms` | 启用的音源平台，如 `["kuwo","kugou"]` |
+| `last_platform` | 搜索窗口上次选择的平台 |
+| `rules_auto_update` | 启动时是否自动检查接口规则更新 |
 
 ## ❓ 常见问题（FAQ）
 
@@ -153,14 +179,21 @@ Az-Player-J/
 │   ├── player.py        # 播放器（播放模式、历史栈）
 │   ├── library.py       # 曲库扫描与标签读取
 │   ├── lyric.py         # 歌词解析
-│   ├── search.py        # 三平台搜索/下载地址/歌词 API
+│   ├── lyric_fetch.py   # 歌词抓取与候选搜索
+│   ├── video.py         # libVLC 探测与视频播放封装
+│   ├── rules.py         # 音源接口规则（可远程更新）
+│   ├── search.py        # 四平台搜索/下载地址/歌词 API
 │   └── downloader.py    # 下载器
 ├── ui/                  # 界面
 │   ├── main_window.py   # 主悬浮窗口（霓虹边框、拖拽、右键菜单）
 │   ├── library_window.py# 曲库窗口
 │   ├── lyric_window.py  # 桌面歌词窗口
 │   ├── search_dialog.py # 搜索下载对话框
+│   ├── source_dialog.py # 音源管理（启用/自检/规则更新/凭证）
+│   ├── qishui_dialog.py # 汽水凭证对话框
+│   ├── help_dialog.py   # 用户手册
 │   └── appicon.py       # 统一程序图标
+├── rules/sources.json   # 各平台接口地址（可远程更新）
 ├── resources/           # 资源文件（icon.ico）
 └── requirements.txt
 ```
