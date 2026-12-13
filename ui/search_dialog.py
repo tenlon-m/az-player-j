@@ -357,6 +357,10 @@ class SearchDialog(QDialog):
         if failures:
             preview = "\n".join(failures[:8])
             more = f"\n…另有 {len(failures) - 8} 首" if len(failures) > 8 else ""
-            QMessageBox.warning(self, "批量下载", f"{msg}\n\n失败明细：\n{preview}{more}")
+            tip = ""
+            joined = "\n".join(failures)
+            if "凭证" in joined or "Cookie" in joined or "签名" in joined:
+                tip = "\n\n提示：涉及登录凭证的失败，请点右上角凭证按钮重新填写。"
+            QMessageBox.warning(self, "批量下载", f"{msg}\n\n失败明细：\n{preview}{more}{tip}")
         else:
             QMessageBox.information(self, "批量下载", msg)

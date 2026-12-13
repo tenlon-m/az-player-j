@@ -244,8 +244,8 @@ def _qishui_headers(cookie=None):
 
 
 # ── 汽水：LunaPC 官方搜索接口 + 分享页免登录下载 ──
-# 参考同机 D:\MyApp\MusicDown\qishui.py 的协议：官方搜索接口要求 LunaPC 的 UA、
-# 参数集与 X-Helios / X-Medusa 风控签名；签名过期时服务端返回 HTTP 200 但 body 为空。
+# 官方搜索接口要求 LunaPC 的 UA、参数集与 X-Helios / X-Medusa 风控签名；
+# 签名过期或 Cookie 失效时，服务端都返回 HTTP 200 但 body 为空（见 _qishui_empty_hint）。
 # 下载则走 music.douyin.com 分享页 _ROUTER_DATA 里的明文试听直链，免登录、免签名。
 
 _QISHUI_LUNA_UA = "LunaPC/3.5.1(408871041)"
@@ -293,15 +293,21 @@ def _qishui_sign_headers(cookie=None):
     return headers
 
 
-_QISHUI_EMPTY_HINT = (
-    "汽水官方搜索接口返回空响应（HTTP 200 但无内容）：服务端拒了这次请求，"
-    "常见原因是 LunaPC 风控签名 X-Medusa 过期，或当前网络被限流。\n"
-    "可行的办法：\n"
-    "① 凭证窗口的「进阶签名」里粘一份浏览器 F12 → api.qishui.com 请求头中较新的 "
-    "X-Helios / X-Medusa；\n"
-    "② 用搜索窗口的「链接下载」粘汽水分享链接（这条路不依赖签名，最稳）；\n"
-    "③ 切到酷狗 / 网易云搜同名歌曲。"
-)
+def _qishui_empty_hint(cookie):
+    """空响应时按「有没有填凭证」给不同提示，避免把过期说成签名问题。"""
+    if not cookie:
+        return (
+            "汽水搜索需要登录凭证，当前没有填写：\n"
+            "① 点搜索窗口的「凭证」，把浏览器登录 music.douyin.com 后的 sessionid 粘进去；\n"
+            "② 或者直接用「链接下载」粘汽水分享链接（这条路不需要凭证，最稳）。"
+        )
+    return (
+        "汽水搜索返回空响应（HTTP 200 但无内容），两种可能：\n"
+        "① Cookie 已过期——在浏览器重新登录 music.douyin.com，重新复制 sessionid；\n"
+        "② LunaPC 风控签名（X-Medusa）过期——在凭证窗口「进阶签名」里粘一份新的 "
+        "X-Helios / X-Medusa。\n"
+        "临时办法：用「链接下载」粘汽水分享链接，或切到酷我 / QQ音乐搜同名歌曲。"
+    )
 
 
 def search_qishui(keyword, limit=30, cookie=None):
@@ -332,7 +338,7 @@ def search_qishui(keyword, limit=30, cookie=None):
     if resp.status_code != 200:
         return [], f"汽水搜索接口返回 HTTP {resp.status_code}"
     if not (resp.text or "").strip():
-        return [], _QISHUI_EMPTY_HINT
+        return [], _qishui_empty_hint(cookie)
     try:
         data = resp.json()
     except ValueError:
@@ -463,12 +469,12 @@ def qishui_share_page(track_id):
 def download_qishui(track_id):
     meta, err = qishui_share_page(track_id)
     if meta is None:
-        return "", err
+        return "", f"{err}（分享链接可能已失效：在汽水 App 里重新分享一次，或换酷我 / QQ音乐搜同名歌）"
     if meta["url"].startswith("http"):
         return meta["url"], ""
     if meta.get("copyright") is False:
         return "", f"汽水版权限制：该曲在汽水不可播放/下载（status={meta.get('status')}）"
-    return "", f"汽水未返回音频地址（status={meta.get('status')}）"
+    return "", f"汽水未返回音频地址（status={meta.get('status')}）：可在汽水 App 里试听确认该曲是否仍可播放"
 
 
 def lyric_qishui(track_id):

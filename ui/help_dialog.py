@@ -94,7 +94,7 @@ _LIBRARY = _page("""
 """)
 
 _SEARCH = _page("""
-<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">四个平台能做什么</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">五个平台能做什么</p>
 <table cellpadding="6" style="border-collapse:collapse;">
 <tr><td><b>平台</b></td><td><b>搜索</b></td><td><b>下载</b></td></tr>
 <tr><td>网易云</td><td>可用</td><td>仅无版权限制的歌曲可下，会员曲会提示原因</td></tr>
@@ -223,7 +223,7 @@ _FAQ = _page("""
 <ul>
 <li>汽水：先确认已填 sessionid 并「测试搜索」通过；仍提示「空响应」说明是签名过期/网络被限（与 sessionid 无关）。<br>
 程序会弹窗让你二选一：<b>改用酷狗搜同名歌曲</b>，或 <b>链接下载</b> 粘分享链接（实测可用，含封面/歌词/时长）。</li>
-<li>网易云 / 酷狗：换个关键词（去掉「DJ版」「现场版」等后缀），或检查网络。</li>
+<li>网易云 / 酷狗 / QQ音乐：换个关键词（去掉「DJ版」「现场版」等后缀），或检查网络。</li>
 </ul>
 <p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">提示「需付费 / 会员」</p>
 <p>平台版权限制，客户端无法绕过。建议换平台搜同名歌曲，或找纯音乐 / 翻唱版本。</p>
@@ -232,11 +232,11 @@ _FAQ = _page("""
 <p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">删掉的歌，扫描后又回来了</p>
 <p>用「移出曲库」时会把该路径写入屏蔽名单（<code>library.json</code> 的 <code>ignored</code>），正常不会回来。若仍出现，检查是否用了「仅清空列表」而不是「清空并屏蔽」。</p>
 <p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">歌词没显示 / 想要自动下载歌词</p>
-<p><b>自动：</b>播放到没有 <code>.lrc</code> 的歌时，程序会在后台按「歌名 + 歌手」去网易云 / 酷狗找歌词，
+<p><b>自动：</b>播放到没有 <code>.lrc</code> 的歌时，程序会在后台按「歌名 + 歌手」去网易云 / 酷狗 / QQ音乐找歌词，
 匹配度 <b>≥80%</b> 才写进歌曲同目录的同名 <code>.lrc</code>，成功后托盘会弹一条「已自动下载歌词」并立刻显示。<br>
 匹配度不够（比如泰语版、DJ 版、翻唱）时<b>不会乱写</b>，保持无歌词状态，避免张冠李戴。</p>
 <p><b>手动：</b>右键 → ⚙ 设置 → <b>🎤 搜索/更换歌词</b>；三个入口都能进：主窗口右键菜单、托盘菜单「🎤 搜索歌词」、歌词窗口右键 → 🎤 歌词 → 搜索 / 更换歌词。<br>
-窗口里会按匹配度列出两个平台的候选，选中即可预览带时间轴的歌词，确认后点「下载并应用」，
+窗口里会按匹配度列出三个平台的候选，选中即可预览带时间轴的歌词，确认后点「下载并应用」，
 覆盖歌曲目录里的同名 <code>.lrc</code>。匹配度低于 60% 时会再问一次是否保存。</p>
 <p><b>不想要自动歌词：</b>右键 → ⚙ 设置 → 取消勾选「自动下载缺失歌词」。</p>
 <p><b>封面</b>：程序不写封面，缺封面时窗口里显示默认图标，不影响播放。</p>

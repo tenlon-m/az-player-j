@@ -140,7 +140,7 @@ def score_candidate(title, artist, cand, duration=0):
     return round(max(0.0, min(1.0, score)), 3)
 
 
-def rank_candidates(title, artist, duration=0, platforms=("netease", "kugou"), limit=30,
+def rank_candidates(title, artist, duration=0, platforms=("netease", "kugou", "qq"), limit=30,
                     alt_title="", keyword=""):
     """按关键词在各平台搜索并按匹配度排序，返回 (歌曲列表, 错误信息)。
 

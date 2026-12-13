@@ -17,6 +17,7 @@
 - **状态固化**：音量、播放模式、窗口位置、透明度、下载目录等所有设置自动保存，下次启动自动恢复
 - **断点续播**：下次启动自动恢复上次播放的歌曲与进度
 - **视频播放**：libVLC 内核，mp4/mkv/avi/mov/flv/wmv/ts/webm/rmvb 等全格式弹窗播放，支持全屏、倍速、内嵌字幕与多音轨
+- **音源管理**：五个平台可启用/停用、一键自检（搜一首＋解析直链）、接口规则可远程更新（改地址不用重装程序）
 
 ## ⬇️ 下载成品（普通用户看这里）
 
@@ -52,15 +53,16 @@ python main.py
 ### 打包为单文件 exe
 
 ```powershell
-python -m PyInstaller --onefile --noconsole --name Az-Player-J --icon resources/icon.ico main.py
+python -m PyInstaller --noconfirm --clean Az-Player-J.spec
 ```
 
-可选参数：
+**要用 spec 打包**，不要直接跑 `pyinstaller main.py`：spec 里带了 `hiddenimports=['vlc']`，
+少了它打出来的 exe 在「打开视频」时会提示缺组件。
 
 | 参数 | 说明 |
 |---|---|
-| `--upx-dir D:/upx` | 使用 UPX 压缩减小体积（可能提高杀软误报率） |
 | `--clean` | 清理旧构建缓存后重新打包 |
+| `--upx-dir D:/upx` | 用 UPX 压缩减小体积（可能提高杀软误报率） |
 
 产物位于 `dist/Az-Player-J.exe`，`config.json` 会生成在 exe 同目录。
 
@@ -156,6 +158,15 @@ python -m PyInstaller --onefile --noconsole --name Az-Player-J --icon resources/
 | `enabled_platforms` | 启用的音源平台，如 `["kuwo","kugou"]` |
 | `last_platform` | 搜索窗口上次选择的平台 |
 | `rules_auto_update` | 启动时是否自动检查接口规则更新 |
+
+## ⚠️ 已知限制
+
+- **会员曲能否下载，取决于账号权益**：QQ 音乐 / 汽水填的是登录 Cookie，服务端按账号判断；没买的付费曲只会给试听片段，程序会明确提示。
+- **签名类失效修不了**：接口地址变了可以点「更新接口规则」远程修；签名算法（汽水 X-Medusa、QQ vkey 加密）变了必须发新版本。
+- **汽水搜索最不稳**：依赖 App 风控签名，被限时返回空响应；下载走分享页直链，不受影响。
+- **咪咕暂不支持**：搜索接口可用但返回里没有音频直链，播放接口已下线。
+- **QQ 音乐 Cookie 会过期**：一般几周到几个月，失效后重新复制一次 `uin` + `qm_keyst`。
+- **视频需要 libVLC**：不装只能听歌，点「打开视频」会提示缺组件。
 
 ## ❓ 常见问题（FAQ）
 

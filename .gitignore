@@ -12,6 +12,7 @@ build2/
 dist/
 dist2/
 *.spec
+!Az-Player-J.spec
 
 # 运行时生成的本地配置（含会话信息，不上传）
 config.json

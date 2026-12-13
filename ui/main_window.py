@@ -719,10 +719,29 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
             self._set_title("❌下载失败")
             from PySide6.QtWidgets import QMessageBox
 
-            QMessageBox.warning(
-                self, "下载失败",
-                f"{item.get('title', '')}（{item.get('platform', '')}）\n\n{reason or '未知原因'}",
+            plat = str(item.get("platform") or "")
+            reason = reason or "未知原因"
+            need_cred = ("凭证" in reason or "Cookie" in reason or "签名" in reason) and plat in (
+                "qq",
+                "qishui",
             )
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setWindowTitle("下载失败")
+            box.setText(f"{item.get('title', '')}（{plat}）\n\n{reason}")
+            btn_cred = None
+            if need_cred:
+                btn_cred = box.addButton(
+                    "去填 QQ 凭证" if plat == "qq" else "去填汽水凭证",
+                    QMessageBox.ButtonRole.ActionRole,
+                )
+            box.addButton("知道了", QMessageBox.ButtonRole.AcceptRole)
+            box.exec()
+            if btn_cred is not None and box.clickedButton() is btn_cred:
+                if plat == "qq":
+                    self._show_qq_cred()
+                else:
+                    self._show_qishui_cred()
 
     def _on_tray_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
