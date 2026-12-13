@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "updated": "2026-12-13",
   "note": "各音源接口地址。某个平台失效时改这里，客户端点「音源管理 → 更新接口规则」即可生效，无需重新打包。",
   "endpoints": {
@@ -13,6 +13,9 @@
     "kugou_lyric_download": "https://lyrics.kugou.com/download",
     "kuwo_search": "https://search.kuwo.cn/r.s",
     "kuwo_play": "https://antiserver.kuwo.cn/anti.s",
+    "qq_search": "https://c.y.qq.com/soso/fcgi-bin/client_search_cp",
+    "qq_vkey": "https://u.y.qq.com/cgi-bin/musicu.fcg",
+    "qq_lyric": "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg",
     "qishui_search": "https://api.qishui.com/luna/pc/search/track",
     "qishui_share": "https://music.douyin.com/qishui/share/track"
   }

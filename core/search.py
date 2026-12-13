@@ -612,14 +612,170 @@ def lyric_by_keyword(title, artist=""):
     return ""
 
 
+# ────────────────────── QQ 音乐 ──────────────────────
+# 搜索接口免签名；播放地址走 musicu.fcg 的 vkey 模块，也不需要额外算签名，
+# 但必须带登录 Cookie（uin + qm_keyst），服务端按账号权益决定给不给整曲。
+
+_QQ_HEADERS = {"Referer": "https://y.qq.com/portal/player.html"}
+_QQ_GUID = "10000"
+
+
+def qq_credentials():
+    """从配置里的 Cookie 里解析出 (uin, qm_keyst)。"""
+    raw = (Config.get("qq_cookie") or "").strip()
+    if not raw:
+        return "", ""
+    if "=" not in raw:
+        # 只粘了一串 key：能识别，但缺 uin，调用处会提示补全
+        return "", raw
+    uin = ""
+    m = re.search(r"(?:^|;\s*)uin=o?(\d+)", raw)
+    if m:
+        uin = m.group(1)
+    m2 = re.search(r"(?:qm_keyst|qqmusic_key)=([^;\s]+)", raw)
+    key = m2.group(1).strip() if m2 else ""
+    return uin, key
+
+
+def cookie_from_qq_text(text):
+    """把用户粘贴的内容规整成 Cookie 头：只有 key 时补 uin 提示。"""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    if "=" in raw:
+        return raw
+    return f"qm_keyst={raw}"
+
+
+def search_qq(keyword, limit=30):
+    keyword = (keyword or "").strip()
+    if not keyword:
+        return [], "关键词为空"
+    s = _session()
+    try:
+        resp = s.get(
+            rules.endpoint("qq_search"),
+            params={"p": 1, "n": max(1, int(limit)), "w": keyword, "format": "json", "t": 0},
+            headers=_QQ_HEADERS,
+            timeout=10,
+        )
+        if resp.status_code != 200:
+            return [], f"QQ 音乐搜索返回 HTTP {resp.status_code}"
+        data = resp.json()
+    except Exception as e:
+        return [], f"QQ 音乐搜索异常：{e}"
+
+    songs = []
+    for it in ((data.get("data") or {}).get("song") or {}).get("list") or []:
+        mid = str(it.get("songmid") or "")
+        if not mid:
+            continue
+        singers = it.get("singer") or []
+        songs.append(
+            {
+                "platform": "qq",
+                "song_id": mid,
+                "title": html.unescape(it.get("songname") or "未知歌曲"),
+                "artist": "、".join(s.get("name", "") for s in singers if isinstance(s, dict))
+                or "未知歌手",
+                "album": html.unescape(it.get("albumname") or ""),
+                "duration": int(float(it.get("interval") or 0)) * 1000,
+                "pay": it.get("pay", {}).get("pay_play") if isinstance(it.get("pay"), dict) else None,
+            }
+        )
+    if not songs:
+        return [], "QQ 音乐未返回匹配歌曲"
+    return songs, ""
+
+
+def download_qq(song_id):
+    """用登录 Cookie 换 vkey，拼出整曲直链。"""
+    mid = str(song_id or "").strip()
+    if not mid:
+        return "", "缺少 QQ 音乐歌曲 mid"
+    uin, key = qq_credentials()
+    if not key:
+        return "", "QQ 音乐需要登录凭证：请在「QQ 凭证」里粘贴含 uin 和 qm_keyst 的 Cookie"
+    if not uin:
+        return "", "Cookie 里没找到 uin：请把 uin=数字 一起粘进来"
+
+    payload = {
+        "req_0": {
+            "module": "vkey.GetVkeyServer",
+            "method": "CgiGetVkey",
+            "param": {
+                "guid": _QQ_GUID,
+                "songmid": [mid],
+                "songtype": [0],
+                "uin": uin,
+                "loginflag": 1,
+                "platform": "20",
+            },
+        },
+        "comm": {
+            "uin": int(uin) if uin.isdigit() else 0,
+            "format": "json",
+            "ct": 24,
+            "cv": 0,
+            "authst": key,
+        },
+    }
+    headers = dict(_QQ_HEADERS)
+    headers["Cookie"] = f"uin={uin}; qm_keyst={key}"
+    s = _session()
+    try:
+        resp = s.get(
+            rules.endpoint("qq_vkey"),
+            params={"format": "json", "data": json.dumps(payload, separators=(",", ":"))},
+            headers=headers,
+            timeout=15,
+        )
+        if resp.status_code != 200:
+            return "", f"QQ 音乐播放接口返回 HTTP {resp.status_code}"
+        data = resp.json()
+    except Exception as e:
+        return "", f"QQ 音乐播放接口异常：{e}"
+
+    info = ((data.get("req_0") or {}).get("data") or {})
+    urls = info.get("midurlinfo") or []
+    purl = (urls[0] or {}).get("purl") if urls else ""
+    if purl:
+        sip = (info.get("sip") or [""])[0]
+        return (sip or "http://dl.stream.qqmusic.qq.com/") + purl, ""
+    if info.get("testfile2g") or info.get("testfilewg"):
+        return "", "QQ 音乐：只拿到试听片段——该曲需会员/购买，或 Cookie 已失效（重新复制 qm_keyst）"
+    return "", "QQ 音乐未返回播放地址：Cookie 可能已过期，请重新获取 qm_keyst"
+
+
+def lyric_qq(song_id):
+    s = _session()
+    try:
+        resp = s.get(
+            rules.endpoint("qq_lyric"),
+            params={"songmid": str(song_id or ""), "format": "json", "nobase64": 1, "g_tk": 5381},
+            headers=_QQ_HEADERS,
+            timeout=10,
+        )
+        text = (resp.json() or {}).get("lyric") or ""
+        if text and "[" not in text:
+            try:
+                text = base64.b64decode(text).decode("utf-8", "ignore")
+            except Exception:
+                pass
+        return text
+    except Exception:
+        return ""
+
+
 # ────────────────────── 统一接口 ──────────────────────
 
-_PLATFORM_ORDER = ["netease", "kugou", "kuwo", "qishui"]
+_PLATFORM_ORDER = ["netease", "kugou", "kuwo", "qq", "qishui"]
 
 _PLATFORM_NAMES = {
     "netease": "网易云",
     "kugou": "酷狗",
     "kuwo": "酷我",
+    "qq": "QQ音乐",
     "qishui": "汽水",
 }
 
@@ -639,6 +795,11 @@ _PLATFORMS = {
         search_kuwo,
         lambda item: download_kuwo(item.get("song_id", "")),
         lambda item: lyric_kuwo(item.get("song_id", "")),
+    ),
+    "qq": (
+        search_qq,
+        lambda item: download_qq(item.get("song_id", "")),
+        lambda item: lyric_qq(item.get("song_id", "")),
     ),
     "qishui": (
         search_qishui,

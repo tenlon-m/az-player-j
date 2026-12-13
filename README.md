@@ -11,7 +11,7 @@
 - **曲库管理**：自动扫描指定文件夹（含子目录）的音乐文件，标签信息入库、关键字过滤、持久化保存
 - **播放模式**：单一循环 / 列表循环 / 顺序播放 / 随机播放，状态自动记忆
 - **最近播放**：右键菜单快速回放最近 10 首
-- **搜索下载**：支持网易云 / 酷狗 / 汽水音乐三平台，支持单首与批量下载，自动匹配下载歌词（.lrc）
+- **搜索下载**：支持网易云 / 酷狗 / 酷我 / QQ音乐 / 汽水五平台，支持单首与批量下载，自动匹配下载歌词（.lrc）
 - **时间显示**：点击时间区域切换正计时 / 倒计时
 - **窗口行为**：鼠标拖动任意空白区移动、屏幕边缘吸附、靠边自动隐藏（隐藏后边缘留有小亮条提示）、置顶开关
 - **状态固化**：音量、播放模式、窗口位置、透明度、下载目录等所有设置自动保存，下次启动自动恢复
@@ -98,7 +98,7 @@ python -m PyInstaller --onefile --noconsole --name Az-Player-J --icon resources/
 
 ### 搜索下载
 
-1. 选择平台（网易云 / 酷狗 / 酷我 / 汽水），输入歌名或歌手，回车或点击"搜索"
+1. 选择平台（网易云 / 酷狗 / 酷我 / QQ音乐 / 汽水），输入歌名或歌手，回车或点击"搜索"
 2. 勾选需要的歌曲（支持全选/反选），点击"下载"
 3. 可自定义保存路径（自动记忆）；单首下载后自动尝试获取歌词保存为同名 .lrc
 4. 下载完成后可在曲库中扫描到
@@ -124,6 +124,7 @@ python -m PyInstaller --onefile --noconsole --name Az-Player-J --icon resources/
 | 网易云 | ✅ | ⚠ 部分 | 无版权限制的曲子可下，会员曲提示原因 |
 | 酷狗 | ✅ | ⚠ 部分 | 免费曲可下，付费曲被拦 |
 | 酷我 | ✅ | ✅ | 免登录、免签名，128k mp3 直链，成功率最高 |
+| QQ音乐 | ✅ | ⚠ 需凭证 | 搜索免登录；下载整曲需填 Cookie（uin + qm_keyst），按账号权益放行 |
 | 汽水 | ⚠ | ⚠ | 搜索需登录 Cookie 且受签名风控；下载走分享页直链最稳 |
 
 ### 歌词窗口
@@ -151,6 +152,7 @@ python -m PyInstaller --onefile --noconsole --name Az-Player-J --icon resources/
 | `edge_hide` | 靠边自动隐藏 |
 | `recent_played` | 最近播放记录 |
 | `qishui_sessionid` | 汽水音乐登录凭证（sessionid 或整串 Cookie） |
+| `qq_cookie` | QQ 音乐登录凭证（`uin=…; qm_keyst=…`） |
 | `enabled_platforms` | 启用的音源平台，如 `["kuwo","kugou"]` |
 | `last_platform` | 搜索窗口上次选择的平台 |
 | `rules_auto_update` | 启动时是否自动检查接口规则更新 |
@@ -191,6 +193,7 @@ Az-Player-J/
 │   ├── search_dialog.py # 搜索下载对话框
 │   ├── source_dialog.py # 音源管理（启用/自检/规则更新/凭证）
 │   ├── qishui_dialog.py # 汽水凭证对话框
+│   ├── qq_dialog.py     # QQ 音乐凭证对话框
 │   ├── help_dialog.py   # 用户手册
 │   └── appicon.py       # 统一程序图标
 ├── rules/sources.json   # 各平台接口地址（可远程更新）

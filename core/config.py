@@ -36,6 +36,7 @@ _DEFAULTS = {
     "qishui_sessionid": "",
     "qishui_x_helios": "",
     "qishui_x_medusa": "",
+    "qq_cookie": "",
     # 音源：启用的平台、上次选择、规则自动更新
     "enabled_platforms": [],
     "last_platform": "netease",

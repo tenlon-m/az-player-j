@@ -160,16 +160,33 @@ class SearchDialog(QDialog):
         if key:
             Config.set("last_platform", key)
         is_qishui = key == "qishui"
-        self._btn_cred.setVisible(is_qishui)
+        is_qq = key == "qq"
+        self._btn_cred.setVisible(is_qishui or is_qq)
+        self._btn_cred.setText("QQ 凭证" if is_qq else "凭证")
+        self._btn_cred.setToolTip(
+            "QQ 音乐登录凭证（uin + qm_keyst 的 Cookie）"
+            if is_qq
+            else "汽水音乐登录凭证（sessionid / Cookie）"
+        )
         self._btn_link.setVisible(is_qishui)
         if is_qishui and not (Config.get("qishui_sessionid") or "").strip():
             self._status.setText(
                 "提示：汽水搜索需要登录凭证，点右侧「凭证」填写 sessionid；"
                 "若接口仍空响应，可用「链接下载」直接粘分享链接。"
             )
+        if is_qq and not (Config.get("qq_cookie") or "").strip():
+            self._status.setText(
+                "提示：QQ 音乐搜索不需要登录；下载整曲要点右侧「QQ 凭证」填 Cookie（uin + qm_keyst）。"
+            )
 
     def _open_cred(self):
-        QishuiDialog(self).exec()
+        if self._platform.currentData() == "qq":
+            from ui.qq_dialog import QqDialog
+
+            QqDialog(self).exec()
+            self._on_platform_changed()
+        else:
+            QishuiDialog(self).exec()
 
     def _do_search(self):
         kw = self._keyword.text().strip()
@@ -242,6 +259,8 @@ class SearchDialog(QDialog):
             return "可下"
         if p == "kuwo":
             return "可下"
+        if p == "qq":
+            return "可下" if (Config.get("qq_cookie") or "").strip() else "需登录"
         return ""
 
     def _toggle_all(self, state):

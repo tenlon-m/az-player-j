@@ -47,6 +47,10 @@ DEFAULT_ENDPOINTS = {
     # 酷我
     "kuwo_search": "https://search.kuwo.cn/r.s",
     "kuwo_play": "https://antiserver.kuwo.cn/anti.s",
+    # QQ 音乐
+    "qq_search": "https://c.y.qq.com/soso/fcgi-bin/client_search_cp",
+    "qq_vkey": "https://u.y.qq.com/cgi-bin/musicu.fcg",
+    "qq_lyric": "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg",
     # 汽水
     "qishui_search": "https://api.qishui.com/luna/pc/search/track",
     "qishui_share": "https://music.douyin.com/qishui/share/track",

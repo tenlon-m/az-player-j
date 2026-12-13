@@ -100,6 +100,7 @@ _SEARCH = _page("""
 <tr><td>网易云</td><td>可用</td><td>仅无版权限制的歌曲可下，会员曲会提示原因</td></tr>
 <tr><td>酷狗</td><td>可用</td><td>免费曲可下；带「需付费」标记的会员曲下不了</td></tr>
 <tr><td>酷我</td><td>可用，无需登录</td><td>128k mp3 直链，免登录、免签名，成功率最高</td></tr>
+<tr><td>QQ音乐</td><td>可用，无需登录</td><td>搜索免登录；下载整曲需填 Cookie（uin + qm_keyst），按账号权益放行</td></tr>
 <tr><td>汽水</td><td>受限（需登录凭证 + App 风控签名）</td><td>「链接下载」粘分享链接最稳，能带歌词；搜索被拦时会弹窗提示改酷狗</td></tr>
 </table>
 <p>平台可以按需启用/停用，接口地址也能远程更新，详见手册的「音源管理」页。</p>
@@ -120,6 +121,44 @@ _SEARCH = _page("""
 <li>「需要付费 / 会员」：平台版权限制，换平台或换其他版本（如翻唱、纯音乐版）。</li>
 <li>「服务器返回网页而非音频」：直链过期，重新搜索一次通常能拿到新链接。</li>
 <li>「版权限制：该曲在汽水不可播放」：这首在汽水没有版权，换歌。</li>
+</ul>
+""")
+
+_QQ = _page(r"""
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">为什么需要 Cookie</p>
+<p>QQ 音乐的<b>搜索不需要登录</b>，随便搜；但<b>下载整曲</b>必须带上你自己的登录 Cookie
+（<code>uin</code> + <code>qm_keyst</code>），否则接口只会返回 30 秒试听片段。</p>
+<p>凭证只证明「你是谁」，不会凭空给你会员：<b>会员曲 / 付费曲要看你账号本身有没有权益</b>。
+你账号能在线播放的整曲，这里就能下载。</p>
+
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">三步拿到 Cookie</p>
+<ol>
+<li>浏览器打开 <code>y.qq.com</code>，登录自己的 QQ 音乐账号。</li>
+<li>按 <b>F12</b> → <b>Application（应用）</b> → 左侧 <b>Cookies</b> → 选 <code>https://y.qq.com</code>。</li>
+<li>找到 <code>uin</code> 和 <code>qm_keyst</code>（有的浏览器显示为 <code>qqmusic_key</code>），复制两个值拼成一行：<br>
+<code>uin=123456789; qm_keyst=Q_H_L_xxxxxxxxxxxx</code></li>
+</ol>
+<p>也可以直接复制整条 <code>Cookie:</code> 请求头粘进来，程序会自动挑这两个字段。</p>
+
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">填进程序</p>
+<ul>
+<li>搜索窗口选「QQ音乐」后点右上角 <b>QQ 凭证</b>；或托盘菜单 / 右键 设置 → <b>🎵 QQ 音乐凭证</b>。</li>
+<li>粘贴后点 <b>保存并测试</b>，程序会搜一首并试着解析整曲直链，三种结果：
+  <ul>
+  <li>✅ 凭证可用，已取到整曲直链</li>
+  <li>⚠ 已登录，但该曲需会员 / 购买（凭证本身正常）</li>
+  <li>⚠ Cookie 里没找到 uin / 未返回播放地址（失效，重新复制）</li>
+  </ul>
+</li>
+<li>保存在 <code>config.json</code> 的 <code>qq_cookie</code> 字段，下次启动自动带上。</li>
+</ul>
+
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">能下与不能下</p>
+<ul>
+<li>✅ 免费曲：直接拿到 m4a / mp3 直链。</li>
+<li>✅ 你已购买或会员期内的付费曲：服务端按你的权益放行。</li>
+<li>❌ 你没买的付费曲：只给试听，程序明确提示，不会下到半首。</li>
+<li>Cookie 一般能撑几周到几个月，失效后重新复制一次。</li>
 </ul>
 """)
 
@@ -250,12 +289,14 @@ _VIDEO = _page(r"""
 
 
 _SOURCES = _page(r"""
-<h3>四个音源</h3>
+<h3>五个音源</h3>
 <ul>
 <li><b>网易云</b>：官方公开接口，免费曲可直接下；版权曲会返回「需会员」。</li>
 <li><b>酷狗</b>：移动端播放接口，免费曲直链可下；付费/会员曲会被拦。</li>
 <li><b>酷我</b>：搜索走老版搜索接口，播放地址走 convert_url 接口，<b>无需登录</b>，
-128k mp3 直链基本都能下（目前四个平台里下歌成功率最高）。</li>
+128k mp3 直链基本都能下（目前五个平台里下歌成功率最高）。</li>
+<li><b>QQ音乐</b>：搜索免登录；下载整曲要在「QQ 音乐凭证」里填登录 Cookie
+（uin + qm_keyst），按账号权益放行——会员曲只要你自己有会员就能下。</li>
 <li><b>汽水</b>：搜索用 LunaPC 官方接口，需要登录 Cookie，且受签名风控影响；
 下载走分享页直链，不需要登录。</li>
 </ul>
@@ -298,6 +339,7 @@ class HelpDialog(QDialog):
         ("sources", "音源管理", _SOURCES),
         ("video", "视频播放", _VIDEO),
         ("qishui", "汽水凭证", _QISHUI),
+        ("qq", "QQ 音乐凭证", _QQ),
         ("faq", "常见问题", _FAQ),
     ]
 
