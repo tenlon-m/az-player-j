@@ -63,7 +63,13 @@ _QUICK = _page("""
 _LIBRARY = _page("""
 <p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">曲库是怎么来的</p>
 <p>「曲库」读取的是你指定的文件夹：点「选择文件夹」选中目录后点「扫描」，程序会把目录里所有音频（mp3 / flac / wav / m4a / ogg）读进来。<br>
-扫描是<b>全量重建</b>：新增新歌，同时剔除那些磁盘上已经被删掉的记录。</p>
+扫描是<b>增量</b>的：修改时间、文件大小都没变的歌直接复用上次的标签，只有新增/改动过的文件才会重新读标签，几百首的库第二次扫描通常不到 0.1 秒；同时会剔除磁盘上已经被删掉的记录。</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">封面、分组、筛选</p>
+<ul>
+<li><b>封面列</b>：优先读音频内嵌封面，没有就找歌曲同目录的 <code>cover / folder / front / album</code> 图片，都没有则显示淡色音符占位。封面按 32px 缩略图分批加载，不会卡界面；底部「封面」按钮可一键关掉这一列。</li>
+<li><b>分组</b>：顶部「分组」下拉选<b>按歌手</b>或<b>按专辑</b>，歌曲会按组聚在一起，相邻两组用交替底色区分；选「不分组」恢复普通排序。</li>
+<li><b>筛选</b>：「歌手」「专辑」两个下拉可只看某个人/某张专辑，配合顶部过滤框（标题/歌手/专辑都能搜）一起用。</li>
+</ul>
 <p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">批量选择与删除</p>
 <ol>
 <li>勾选每行左侧的复选框（或点底部「全选」）；也可以用鼠标框选、Ctrl / Shift 多选后直接点「删除选中」。</li>
@@ -256,6 +262,21 @@ Windows 11 还需在「设置 → 个性化 → 任务栏 → 系统托盘图标
 <p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">配置在哪、能不能备份</p>
 <p>程序同目录有两个文件：<code>config.json</code> 存设置（下载目录、播放模式、窗口位置、汽水凭证等），<code>library.json</code> 存曲库（<code>songs</code> 歌曲列表 + <code>ignored</code> 屏蔽名单）。
 分别复制这两个文件即可备份/迁移；换机器时把两个都带上，曲库和设置都能还原。</p>
+
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">歌词逐字高亮（卡拉 OK）</p>
+<p>歌词窗口默认开启逐字填充：当前这一行按"从本行开始到下一行开始"的时间线性推进，唱到哪个字就亮到哪个字，
+未唱部分用普通色、已唱部分用高亮色（默认金色，可在右键菜单改）。<br>
+想关掉就和普通歌词一样整行高亮：在歌词窗口上点右键 → 🎤 歌词 → 取消勾选「逐字高亮（卡拉 OK）」；状态记进 <code>lyric_karaoke</code>。</p>
+
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">版本、更新与日志</p>
+<p>当前版本显示在托盘菜单「🧾 运行日志（v1.x.x）」这一项里。<b>检查更新</b>在两处：主窗口右键 → 📖 帮助 → 检查更新，或托盘菜单 → 🔄 检查更新。<br>
+程序启动时也会在后台静默查一次 GitHub 最新 Release（一天一次，失败不打扰），发现新版本会提示并可直接打开下载页。</p>
+<p>所有异常都会写进程序同目录的 <code>azplayer.log</code>（超过 1MB 自动滚动为 <code>azplayer.log.1</code>）。
+遇到闪退、报错、功能没反应，先看这个文件；托盘菜单「🧾 运行日志」可以直接打开它。</p>
+
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">为什么第二次双击没反应</p>
+<p>程序限制<b>同一台电脑只运行一个实例</b>。如果它已经在运行（包括缩到托盘里），再双击 exe 不会开出第二个，
+而是把已经在跑的那个窗口叫到前台。想真正重开，先右键托盘图标 → 退出。</p>
 """)
 
 
@@ -356,6 +377,11 @@ class HelpDialog(QDialog):
         title = QLabel("Az-Player-J 用户手册")
         title.setObjectName("title")
         head.addWidget(title)
+        from core.updater import __version__
+
+        ver = QLabel(f"v{__version__}")
+        ver.setStyleSheet("color:#a6adc8; font-size:12px; padding-left:8px;")
+        head.addWidget(ver)
         head.addStretch()
         layout.addLayout(head)
 

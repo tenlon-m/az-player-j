@@ -1,6 +1,7 @@
 import math
 import os
 import time
+import webbrowser
 
 from PySide6.QtCore import Qt, QRectF, QPointF, QTimer, QThread, Signal
 from PySide6.QtGui import (
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMenu,
+    QMessageBox,
     QPushButton,
     QSystemTrayIcon,
     QVBoxLayout,
@@ -24,6 +26,9 @@ from PySide6.QtWidgets import (
 
 from core.config import Config
 from core.player import Player
+from core import updater
+from core.updater import __version__
+from core import logger
 from core import lyric_fetch as lf
 from core.search import get_lyric
 from core.downloader import download_song
@@ -32,6 +37,26 @@ from ui.lyric_window import LyricWindow
 from ui.library_window import LibraryWindow
 from ui.lyric_dialog import LyricDialog
 from ui.search_dialog import SearchDialog
+
+
+class _UpdateThread(QThread):
+    """后台查 GitHub 最新版本，结果回主线程。"""
+
+    result = Signal(bool, str, str, str)  # 有新版本, tag, 页面, 文案
+
+    def run(self):
+        try:
+            tag, url, _notes = updater.latest()
+            newer = updater.is_newer(tag)
+            msg = (
+                f"发现新版本 {tag}（当前 v{__version__}）"
+                if newer
+                else f"已是最新版本（v{__version__}）"
+            )
+        except Exception as e:
+            tag, url, newer = "", updater.PAGE, False
+            msg = f"检查更新失败：{e}"
+        self.result.emit(newer, tag, url, msg)
 
 
 class _DLThread(QThread):
@@ -74,6 +99,8 @@ class MainWindow(QWidget):
         self._pending_title = ""
         self._lyric_tried = set()
         self._lyric_workers = []
+        self._update_thread = None
+        self._update_url = updater.PAGE
 
         self._lyric_window = LyricWindow(self.player)
         self._lyric_window.search_lyric_requested.connect(self._show_lyric_search)
@@ -241,6 +268,8 @@ class MainWindow(QWidget):
         menu.addAction("🎵 QQ 音乐凭证", self._show_qq_cred)
         menu.addAction("🎛 音源管理", self._show_sources)
         menu.addAction("📖 用户手册", lambda: self._show_help())
+        menu.addAction("🔄 检查更新", self._check_update_manual)
+        menu.addAction(f"🧾 运行日志（v{__version__}）", self._open_log)
         menu.addSeparator()
         menu.addAction("退出", self._quit)
 
@@ -965,6 +994,8 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
         m_help = menu.addMenu("📖 帮助")
         m_help.addAction("用户手册", lambda: self._show_help())
         m_help.addAction("汽水 session 怎么获取", lambda: self._show_help("qishui"))
+        m_help.addAction(f"检查更新（当前 v{__version__}）", self._check_update_manual)
+        m_help.addAction("查看运行日志", self._open_log)
 
         menu.addSeparator()
         menu.addAction("退出", self._quit)
@@ -1016,6 +1047,64 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
         from ui.help_dialog import HelpDialog
 
         HelpDialog(self, section).exec()
+
+    # ─── 版本与更新 ───
+
+    def _check_update_manual(self):
+        self._check_update(manual=True)
+
+    def _check_update(self, manual=False):
+        if self._update_thread is not None and self._update_thread.isRunning():
+            if manual:
+                self._tray.showMessage(
+                    "检查更新", "正在检查，请稍候…", QSystemTrayIcon.MessageIcon.Information, 2000
+                )
+            return
+        self._update_thread = _UpdateThread()
+        self._update_thread.result.connect(
+            lambda newer, tag, url, msg: self._on_update_result(newer, tag, url, msg, manual)
+        )
+        self._update_thread.start()
+
+    def _on_update_result(self, newer, tag, url, msg, manual):
+        Config.set("update_last_check", time.time())
+        if url:
+            self._update_url = url
+        if manual or newer:
+            box = QMessageBox(self)
+            box.setIcon(
+                QMessageBox.Icon.Information if (newer or manual) else QMessageBox.Icon.Warning
+            )
+            box.setWindowTitle("检查更新")
+            box.setText(msg)
+            box.setInformativeText(f"当前版本 v{__version__}")
+            if newer:
+                btn_open = box.addButton("打开发布页", QMessageBox.ButtonRole.AcceptRole)
+                box.addButton("稍后", QMessageBox.ButtonRole.RejectRole)
+                box.exec()
+                if box.clickedButton() is btn_open:
+                    webbrowser.open(self._update_url)
+            else:
+                box.addButton("知道了", QMessageBox.ButtonRole.AcceptRole)
+                box.exec()
+
+    def maybe_auto_check_update(self):
+        """启动时静默检查：一天一次，只在有新版本时提示。"""
+        if not Config.get("update_auto_check", True):
+            return
+        if not updater.should_auto_check(Config.get("update_last_check", 0)):
+            return
+        self._check_update(manual=False)
+
+    def _open_log(self):
+        p = logger.path()
+        if not p or not os.path.exists(p):
+            QMessageBox.information(self, "运行日志", "还没有生成日志文件。")
+            return
+        try:
+            os.startfile(p)  # noqa: S606 Windows 专用
+        except Exception:
+            QMessageBox.information(self, "运行日志", f"日志文件：\n{p}")
 
     def _set_library_dir(self):
         d = QFileDialog.getExistingDirectory(self, "曲库目录", Config.get("library_dir"))

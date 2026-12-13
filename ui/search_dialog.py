@@ -1,3 +1,5 @@
+import threading
+
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -41,22 +43,40 @@ class _BatchDownloadThread(QThread):
     progress = Signal(int, int, str)
     done = Signal(int, int, list)
 
-    def __init__(self, items, save_dir=None):
+    def __init__(self, items, save_dir=None, workers=3):
         super().__init__()
         self._items = items
         self._save_dir = save_dir
+        self._workers = max(1, int(workers or 3))
 
     def run(self):
+        """并发下载：默认 3 路同时跑，进度按"已完成/总数"回报。"""
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        total = len(self._items)
         ok = 0
         failures = []
-        for i, item in enumerate(self._items):
-            self.progress.emit(i + 1, len(self._items), item.get("title", ""))
-            path, reason = download_song(item, save_dir=self._save_dir)
-            if path:
-                ok += 1
-            else:
-                failures.append(f"{item.get('title', '')}：{reason}")
-        self.done.emit(ok, len(self._items), failures)
+        finished = 0
+        lock = threading.Lock()
+
+        def one(item):
+            return item, download_song(item, save_dir=self._save_dir)
+
+        with ThreadPoolExecutor(max_workers=self._workers, thread_name_prefix="dl") as pool:
+            futures = [pool.submit(one, it) for it in self._items]
+            for fut in as_completed(futures):
+                try:
+                    item, (path, reason) = fut.result()
+                except Exception as e:  # 单首异常不影响其余
+                    item, path, reason = {}, "", f"下载异常：{e}"
+                with lock:
+                    finished += 1
+                    if path:
+                        ok += 1
+                    else:
+                        failures.append(f"{item.get('title', '')}：{reason}")
+                    self.progress.emit(finished, total, item.get("title", ""))
+        self.done.emit(ok, total, failures)
 
 
 class SearchDialog(QDialog):
@@ -342,7 +362,9 @@ class SearchDialog(QDialog):
     def _start_batch(self, items, save_dir=None):
         self._btn_download.setEnabled(False)
         self._btn_search.setEnabled(False)
-        self._dl_thread = _BatchDownloadThread(items, save_dir)
+        self._dl_thread = _BatchDownloadThread(
+            items, save_dir, workers=Config.get("download_workers", 3)
+        )
         self._dl_thread.progress.connect(
             lambda i, n, t: self._status.setText(f"下载 {i}/{n}: {t}")
         )

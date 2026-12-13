@@ -1,9 +1,20 @@
 import os
 
-from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtGui import QBrush, QColor, QKeySequence, QShortcut
+from PySide6.QtCore import QRectF, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QFont,
+    QIcon,
+    QImage,
+    QKeySequence,
+    QPainter,
+    QPixmap,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -19,18 +30,98 @@ from PySide6.QtWidgets import (
 )
 
 from core.config import Config
-from core.library import scan_directory
+from core.library import read_cover, scan_directory
+
+_COVER_CACHE = {}
+_FOLDER_COVER_CACHE = {}
+_COVER_SIZE = 32
+_FOLDER_NAMES = ("cover", "folder", "front", "album", "专辑封面", "封面")
+
+
+def _folder_cover(folder):
+    """同目录下的 cover.jpg / folder.png 之类，作为无内嵌封面时的兜底。"""
+    if folder in _FOLDER_COVER_CACHE:
+        return _FOLDER_COVER_CACHE[folder]
+    data = None
+    try:
+        names = {}
+        for f in os.listdir(folder):
+            names[os.path.splitext(f)[0].lower()] = f
+        for base in _FOLDER_NAMES:
+            for ext in (".jpg", ".jpeg", ".png", ".webp"):
+                hit = names.get(base + ext)
+                if hit:
+                    with open(os.path.join(folder, hit), "rb") as fh:
+                        data = fh.read()
+                    break
+            if data:
+                break
+    except OSError:
+        data = None
+    if len(_FOLDER_COVER_CACHE) > 400:
+        _FOLDER_COVER_CACHE.clear()
+    _FOLDER_COVER_CACHE[folder] = data
+    return data
+
+
+def _placeholder_pixmap():
+    """没有封面时画一个淡色音符占位，避免整列空白。"""
+    pm = QPixmap(_COVER_SIZE, _COVER_SIZE)
+    pm.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pm)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(120, 132, 148, 40))
+    painter.drawRoundedRect(1, 1, _COVER_SIZE - 2, _COVER_SIZE - 2, 5, 5)
+    # 画一个几何音符（不依赖字体字形，任何环境都能显示）
+    note = QColor(96, 108, 124, 200)
+    painter.setBrush(note)
+    s = _COVER_SIZE / 32.0
+    painter.drawEllipse(QRectF(9 * s, 19 * s, 8 * s, 6 * s))
+    painter.drawRect(QRectF(16 * s, 9 * s, 1.8 * s, 11 * s))
+    painter.drawRect(QRectF(17.4 * s, 8.5 * s, 5 * s, 1.8 * s))
+    painter.end()
+    return pm
+
+
+def _cover_pixmap(path):
+    """读取并缩放封面（内嵌 → 同目录图片 → 占位），结果按路径缓存。"""
+    if path in _COVER_CACHE:
+        return _COVER_CACHE[path]
+    pm = None
+    if Config.get("library_cover", True):
+        data = read_cover(path)
+        if not data:
+            data = _folder_cover(os.path.dirname(path))
+        if data:
+            img = QImage.fromData(data)
+            if not img.isNull():
+                pm = QPixmap.fromImage(
+                    img.scaled(
+                        _COVER_SIZE,
+                        _COVER_SIZE,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+        if pm is None:
+            pm = _placeholder_pixmap()
+    if len(_COVER_CACHE) > 800:
+        _COVER_CACHE.clear()
+    _COVER_CACHE[path] = pm
+    return pm
 
 
 class _ScanThread(QThread):
     finished = Signal(list)
 
-    def __init__(self, directory):
+    def __init__(self, directory, cache=None):
         super().__init__()
         self._dir = directory
+        self._cache = cache or {}
 
     def run(self):
-        self.finished.emit(scan_directory(self._dir))
+        self.finished.emit(scan_directory(self._dir, cache=self._cache))
 
 
 class LibraryWindow(QWidget):
@@ -46,6 +137,10 @@ class LibraryWindow(QWidget):
         self._thread = None
         self._populating = False
         self._current_path = ""     # 正在播放的歌曲路径，用于高亮/定位
+        self._cover_queue = []
+        self._cover_timer = QTimer(self)
+        self._cover_timer.setInterval(30)
+        self._cover_timer.timeout.connect(self._fill_covers)
 
         layout = QVBoxLayout(self)
 
@@ -68,13 +163,54 @@ class LibraryWindow(QWidget):
         top.addWidget(self._filter)
         layout.addLayout(top)
 
-        self._table = QTableWidget(0, 4)
-        self._table.setHorizontalHeaderLabels(["", "歌曲", "歌手", "时长"])
+        # 分组 / 筛选行
+        bar = QHBoxLayout()
+        bar.setSpacing(6)
+        bar.addWidget(QLabel("分组"))
+        self._group = QComboBox()
+        self._group.addItem("不分组", "none")
+        self._group.addItem("按歌手", "artist")
+        self._group.addItem("按专辑", "album")
+        idx = self._group.findData(Config.get("library_group", "none"))
+        self._group.setCurrentIndex(max(0, idx))
+        self._group.setToolTip("按歌手 / 专辑把歌曲聚在一起显示（同组交替底色）")
+        self._group.currentIndexChanged.connect(self._on_group_changed)
+        bar.addWidget(self._group)
+
+        bar.addWidget(QLabel("歌手"))
+        self._artist_filter = QComboBox()
+        self._artist_filter.setMinimumWidth(120)
+        self._artist_filter.setToolTip("只看某个歌手的歌")
+        self._artist_filter.currentIndexChanged.connect(self._apply_filter)
+        bar.addWidget(self._artist_filter)
+
+        bar.addWidget(QLabel("专辑"))
+        self._album_filter = QComboBox()
+        self._album_filter.setMinimumWidth(120)
+        self._album_filter.setToolTip("只看某张专辑的歌")
+        self._album_filter.currentIndexChanged.connect(self._apply_filter)
+        bar.addWidget(self._album_filter)
+        bar.addStretch()
+        self._cover_cb = QPushButton("封面")
+        self._cover_cb.setCheckable(True)
+        self._cover_cb.setChecked(bool(Config.get("library_cover", True)))
+        self._cover_cb.setToolTip("显示 / 隐藏内嵌封面缩略图")
+        self._cover_cb.clicked.connect(self._toggle_cover)
+        bar.addWidget(self._cover_cb)
+        layout.addLayout(bar)
+
+        self._table = QTableWidget(0, 6)
+        self._table.setHorizontalHeaderLabels(["", "封面", "歌曲", "歌手", "专辑", "时长"])
         self._table.setColumnWidth(0, 34)
+        self._table.setColumnWidth(1, 44)
+        self._table.verticalHeader().setDefaultSectionSize(38)
         self._table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        self._table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self._table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         self._table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        self._table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self._table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        self._table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self._table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        self._table.setIconSize(QSize(_COVER_SIZE, _COVER_SIZE))
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._table.doubleClicked.connect(self._on_play)
@@ -119,7 +255,8 @@ class LibraryWindow(QWidget):
         saved = Config.get("library_songs", [])
         if saved:
             self._songs = list(saved)
-            self._populate(self._songs)
+        self._refresh_choices()
+        self._apply_filter()
 
         # 表格有焦点时也能用 Delete 删除、Esc 关闭
         QShortcut(QKeySequence(Qt.Key.Key_Delete), self, activated=self._on_delete)
@@ -140,7 +277,8 @@ class LibraryWindow(QWidget):
             QMessageBox.warning(self, "扫描", f"曲库目录不存在：\n{d or '(未设置)'}")
             return
         self._btn_scan.setEnabled(False)
-        self._thread = _ScanThread(d)
+        cache = {s["path"]: s for s in self._songs}
+        self._thread = _ScanThread(d, cache)
         self._thread.finished.connect(self._on_scan_done)
         self._thread.start()
 
@@ -148,17 +286,88 @@ class LibraryWindow(QWidget):
         ignored = set(Config.get("library_ignored", []))
         # 全量重建：自动剔除已删除的文件与屏蔽名单，避免"删了又回来"
         self._songs = [s for s in songs if s["path"] not in ignored]
-        self._songs.sort(key=lambda s: (s.get("artist", ""), s.get("title", "")))
         Config.set("library_songs", self._songs)
         self._btn_scan.setEnabled(True)
         self._checked &= {s["path"] for s in self._songs}
+        self._refresh_choices()
         self._apply_filter()
 
+    # ─── 分组 / 筛选 / 封面 ───
+
+    def _refresh_choices(self):
+        for combo, field in (
+            (self._artist_filter, "artist"),
+            (self._album_filter, "album"),
+        ):
+            cur = combo.currentText()
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItem("全部")
+            vals = sorted({(s.get(field) or "").strip() for s in self._songs} - {""})
+            combo.addItems(vals)
+            if cur and cur in vals:
+                combo.setCurrentIndex(combo.findText(cur))
+            combo.blockSignals(False)
+
+    def _on_group_changed(self, _idx):
+        Config.set("library_group", self._group.currentData() or "none")
+        self._apply_filter()
+
+    def _toggle_cover(self):
+        on = self._cover_cb.isChecked()
+        Config.set("library_cover", on)
+        _COVER_CACHE.clear()
+        self._cover_cb.setText("封面" if on else "封面(关)")
+        self._apply_filter()
+
+    def _group_of(self, song):
+        group = Config.get("library_group", "none")
+        if group == "artist":
+            return song.get("artist") or "未知歌手"
+        if group == "album":
+            return song.get("album") or "未知专辑"
+        return ""
+
+    def _ordered(self, songs):
+        """按当前分组方式排序；不分组时按歌手+标题。"""
+        group = Config.get("library_group", "none")
+        if group == "album":
+            return sorted(
+                songs,
+                key=lambda s: (
+                    s.get("album") or "未知专辑",
+                    s.get("artist") or "",
+                    s.get("title") or "",
+                ),
+            )
+        return sorted(
+            songs,
+            key=lambda s: (
+                s.get("artist") or "未知歌手",
+                s.get("album") or "",
+                s.get("title") or "",
+            ),
+        )
+
     def _populate(self, songs):
+        self._cover_timer.stop()
+        self._cover_queue = []
+        songs = self._ordered(songs)
         self._visible = songs
         self._populating = True
         self._table.setRowCount(len(songs))
+        group_mode = Config.get("library_group", "none") != "none"
+        band_on = False
+        last_group = None
+        # 相邻两组交替底色（浅色表格上也柔和可辨）
+        band_colors = (QColor(232, 243, 236), QColor(246, 246, 250))
         for i, s in enumerate(songs):
+            g = self._group_of(s)
+            if group_mode and g != last_group:
+                band_on = not band_on
+                last_group = g
+            bg = band_colors[0 if band_on else 1] if group_mode else None
+
             cb = QTableWidgetItem("")
             cb.setFlags(
                 Qt.ItemFlag.ItemIsUserCheckable
@@ -169,16 +378,49 @@ class LibraryWindow(QWidget):
                 Qt.CheckState.Checked if s["path"] in self._checked else Qt.CheckState.Unchecked
             )
             self._table.setItem(i, 0, cb)
-            self._table.setItem(i, 1, QTableWidgetItem(s.get("title", "")))
-            self._table.setItem(i, 2, QTableWidgetItem(s.get("artist", "")))
+
+            cover = QTableWidgetItem("")
+            cover.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+            self._table.setItem(i, 1, cover)
+
+            self._table.setItem(i, 2, QTableWidgetItem(s.get("title", "")))
+            self._table.setItem(i, 3, QTableWidgetItem(s.get("artist", "")))
+            self._table.setItem(i, 4, QTableWidgetItem(s.get("album", "")))
             ms = s.get("duration", 0)
             dur = QTableWidgetItem(f"{ms // 60000}:{(ms % 60000) // 1000:02d}")
             dur.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-            self._table.setItem(i, 3, dur)
+            self._table.setItem(i, 5, dur)
+
+            if bg is not None:
+                for col in range(6):
+                    item = self._table.item(i, col)
+                    if item is not None:
+                        item.setData(Qt.ItemDataRole.UserRole + 1, QColor(bg))
+                        item.setBackground(QBrush(bg))
         self._populating = False
         self._apply_current()
         self._refresh_count()
         self._update_buttons()
+        # 封面分批加载，避免几百首卡住界面
+        if Config.get("library_cover", True):
+            self._cover_queue = [(i, s["path"]) for i, s in enumerate(songs)]
+            if self._cover_queue:
+                self._cover_timer.start()
+
+    def _fill_covers(self):
+        for _ in range(8):
+            if not self._cover_queue:
+                self._cover_timer.stop()
+                return
+            row, path = self._cover_queue.pop(0)
+            if row >= self._table.rowCount():
+                continue
+            item = self._table.item(row, 1)
+            if item is None:
+                continue
+            pm = _cover_pixmap(path)
+            if pm is not None:
+                item.setIcon(QIcon(pm))
 
     # ─── 当前播放定位 ───
 
@@ -206,17 +448,18 @@ class LibraryWindow(QWidget):
         hl_fg = QColor(255, 255, 255)
         for i in range(self._table.rowCount()):
             is_cur = i == row
-            for col in range(4):
+            for col in range(6):
                 item = self._table.item(i, col)
                 if item is None:
                     continue
                 font = item.font()
                 if is_cur:
                     item.setBackground(QBrush(hl_bg))
-                    font.setBold(col in (1, 2))
+                    font.setBold(col in (2, 3))
                     item.setForeground(QBrush(hl_fg) if col else QBrush())
                 else:
-                    item.setBackground(QBrush())
+                    saved = item.data(Qt.ItemDataRole.UserRole + 1)
+                    item.setBackground(QBrush(saved) if isinstance(saved, QColor) else QBrush())
                     font.setBold(False)
                     item.setForeground(QBrush())
                 item.setFont(font)
@@ -263,15 +506,25 @@ class LibraryWindow(QWidget):
             self._cb_all.setChecked(False)
 
     def _apply_filter(self):
-        kw = self._filter.text().strip().lower()
-        if not kw:
-            self._populate(self._songs)
+        if self._populating:
             return
-        filtered = [
-            s for s in self._songs
-            if kw in s.get("title", "").lower() or kw in s.get("artist", "").lower()
-        ]
-        self._populate(filtered)
+        kw = self._filter.text().strip().lower()
+        artist = self._artist_filter.currentText() if hasattr(self, "_artist_filter") else "全部"
+        album = self._album_filter.currentText() if hasattr(self, "_album_filter") else "全部"
+        songs = self._songs
+        if artist and artist != "全部":
+            songs = [s for s in songs if (s.get("artist") or "") == artist]
+        if album and album != "全部":
+            songs = [s for s in songs if (s.get("album") or "") == album]
+        if kw:
+            songs = [
+                s
+                for s in songs
+                if kw in s.get("title", "").lower()
+                or kw in s.get("artist", "").lower()
+                or kw in s.get("album", "").lower()
+            ]
+        self._populate(songs)
 
     # ─── 勾选 ───
 
@@ -375,6 +628,7 @@ class LibraryWindow(QWidget):
         self._checked -= keep
         Config.set("library_songs", self._songs)
         Config.set("library_ignored", sorted(ignored))
+        self._refresh_choices()
         self._apply_filter()
         return removed, failed
 
@@ -404,6 +658,7 @@ class LibraryWindow(QWidget):
         self._songs = []
         self._checked.clear()
         Config.set("library_songs", [])
+        self._refresh_choices()
         self._apply_filter()
 
     # ─── 播放 / 菜单 ───

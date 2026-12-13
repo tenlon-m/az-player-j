@@ -1,9 +1,84 @@
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics
-from PySide6.QtWidgets import QMenu, QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
+from PySide6.QtWidgets import (
+    QMenu,
+    QLabel,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 from core.config import Config
 from core.lyric import Lyric
+
+
+class KaraokeLabel(QWidget):
+    """当前行：支持卡拉 OK 逐字填充高亮（按该行时间线性推进）。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._text = ""
+        self._progress = 0.0
+        self._font = QFont("Microsoft YaHei", 20)
+        self._font.setBold(True)
+        self._base = QColor("#FFFFFF")
+        self._hl = QColor("#FFD700")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+
+    # 保持和 QLabel 一致的调用方式
+    def setText(self, text):
+        text = text or ""
+        if text != self._text:
+            self._text = text
+            self.updateGeometry()
+            self.update()
+
+    def text(self):
+        return self._text
+
+    def setAlignment(self, *_args):
+        """自绘控件始终居中，保留接口以兼容 QLabel 调用方式。"""
+
+    def set_progress(self, p):
+        p = max(0.0, min(1.0, float(p)))
+        if abs(p - self._progress) > 0.004:
+            self._progress = p
+            self.update()
+
+    def set_style(self, font, base_color, highlight_color):
+        self._font = font
+        self._base = QColor(base_color)
+        self._hl = QColor(highlight_color)
+        self.updateGeometry()
+        self.update()
+
+    def sizeHint(self):
+        fm = QFontMetrics(self._font)
+        return QSize(max(1, fm.horizontalAdvance(self._text)), fm.height() + 4)
+
+    def paintEvent(self, event):
+        if not self._text:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        painter.setFont(self._font)
+        fm = QFontMetrics(self._font)
+        width = fm.horizontalAdvance(self._text)
+        rect = self.rect()
+        x = rect.center().x() - width / 2.0
+        baseline = (rect.height() - fm.height()) / 2.0 + fm.ascent()
+        # 底层：整句用普通色
+        painter.setPen(self._base)
+        painter.drawText(int(x), int(baseline), self._text)
+        # 上层：按进度裁剪出已唱部分
+        if self._progress > 0:
+            painter.save()
+            painter.setClipRect(QRectF(x, 0, width * self._progress, rect.height()))
+            painter.setPen(self._hl)
+            painter.drawText(int(x), int(baseline), self._text)
+            painter.restore()
+        painter.end()
 
 
 class LyricWindow(QWidget):
@@ -28,7 +103,7 @@ class LyricWindow(QWidget):
 
         self._prev_label = QLabel("")
         self._prev_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._curr_label = QLabel("")
+        self._curr_label = KaraokeLabel()
         self._curr_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._next_label = QLabel("")
         self._next_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -40,6 +115,11 @@ class LyricWindow(QWidget):
         self._apply_style()
         # 仅由播放进度信号驱动刷新，避免定时器双驱动重复计算
         self._player.position_changed.connect(self._on_pos_changed)
+        # 逐字高亮需要更细的刷新节奏（80ms），不开逐字时这个 tick 几乎无开销
+        self._kara_timer = QTimer(self)
+        self._kara_timer.setInterval(80)
+        self._kara_timer.timeout.connect(self._tick)
+        self._kara_timer.start()
 
         lx, ly = Config.get("lyric_window_x"), Config.get("lyric_window_y")
         if lx >= 0 and ly >= 0:
@@ -59,20 +139,26 @@ class LyricWindow(QWidget):
         self.setWindowOpacity(float(opacity))
         font = QFont(family, size)
         self._prev_label.setFont(font)
-        self._curr_label.setFont(QFont(family, size + 2))
-        self._next_label.setFont(font)
+        cur_font = QFont(family, size + 2)
+        cur_font.setBold(True)
         self.setStyleSheet(f"background-color: {bg}; border-radius: 8px;")
         self._prev_label.setStyleSheet(f"color: {color};")
-        self._curr_label.setStyleSheet(f"color: {hl}; font-weight: bold;")
+        self._curr_label.set_style(cur_font, QColor(color), QColor(hl))
         self._next_label.setStyleSheet(f"color: {color};")
         self._prev_label.setVisible(lines >= 3)
         self._next_label.setVisible(lines >= 2)
-        fm = QFontMetrics(QFont(family, size + 2))
+        fm = QFontMetrics(cur_font)
         line_h = fm.height() + 4
         self.setFixedHeight(line_h * lines + 10)
+        self._update()
 
     def _on_pos_changed(self, _pos):
         self._update()
+
+    def _tick(self):
+        """逐字高亮定时器：只在开了逐字且窗口可见时刷新。"""
+        if Config.get("lyric_karaoke", True) and self.isVisible():
+            self._update()
 
     def set_lyric_text(self, text):
         self._lyric.parse(text)
@@ -91,11 +177,20 @@ class LyricWindow(QWidget):
         idx = self._lyric.at_time(ms)
         if idx < 0:
             return
-        self._curr_label.setText(self._lyric.lines[idx][1])
-        self._prev_label.setText(self._lyric.lines[idx - 1][1] if idx > 0 else "")
+        lines = self._lyric.lines
+        self._curr_label.setText(lines[idx][1])
+        self._prev_label.setText(lines[idx - 1][1] if idx > 0 else "")
         self._next_label.setText(
-            self._lyric.lines[idx + 1][1] if idx + 1 < len(self._lyric.lines) else ""
+            lines[idx + 1][1] if idx + 1 < len(lines) else ""
         )
+        # 卡拉 OK：用本行到下一行的时间段做线性推进，逐字填充高亮
+        if Config.get("lyric_karaoke", True):
+            start = lines[idx][0]
+            end = lines[idx + 1][0] if idx + 1 < len(lines) else start + 5000
+            span = max(1, end - start)
+            self._curr_label.set_progress((ms - start) / span)
+        else:
+            self._curr_label.set_progress(1.0)
 
     def contextMenuEvent(self, event):
         self._build_context_menu().exec(event.globalPos())
@@ -119,6 +214,10 @@ class LyricWindow(QWidget):
         act_auto.setCheckable(True)
         act_auto.setChecked(bool(Config.get("auto_lyric", True)))
         act_auto.toggled.connect(self.auto_lyric_toggled.emit)
+        act_kara = m_lyric.addAction("逐字高亮（卡拉 OK）")
+        act_kara.setCheckable(True)
+        act_kara.setChecked(bool(Config.get("lyric_karaoke", True)))
+        act_kara.toggled.connect(self._toggle_karaoke)
 
         menu.addSeparator()
 
@@ -186,6 +285,10 @@ class LyricWindow(QWidget):
     def _set_lines(self, lines):
         Config.set("lyric_lines", lines)
         self._apply_style()
+
+    def _toggle_karaoke(self, on):
+        Config.set("lyric_karaoke", bool(on))
+        self._update()
 
     def _set_opacity(self, val):
         Config.set("lyric_opacity", val / 100.0)

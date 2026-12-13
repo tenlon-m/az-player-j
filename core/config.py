@@ -49,6 +49,16 @@ _DEFAULTS = {
     "video_window_y": -1,
     "video_window_w": 900,
     "video_window_h": 540,
+    # 歌词逐字（卡拉 OK）高亮
+    "lyric_karaoke": True,
+    # 曲库：封面列、分组方式（none / artist / album）
+    "library_cover": True,
+    "library_group": "none",
+    # 更新检查
+    "update_auto_check": True,
+    "update_last_check": 0,
+    # 下载并发数
+    "download_workers": 3,
 }
 
 # 曲库单独存 library.json，config.json 里不再保留这两个字段
