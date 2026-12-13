@@ -201,15 +201,21 @@ class LibraryWindow(QWidget):
 
         self._table = QTableWidget(0, 6)
         self._table.setHorizontalHeaderLabels(["", "封面", "歌曲", "歌手", "专辑", "时长"])
+        self._table.verticalHeader().setDefaultSectionSize(38)
+        header = self._table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        # 歌曲列可拖动调宽（Interactive），歌手/专辑占剩余空间（Stretch）
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         self._table.setColumnWidth(0, 34)
         self._table.setColumnWidth(1, 44)
-        self._table.verticalHeader().setDefaultSectionSize(38)
-        self._table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        self._table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
-        self._table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        self._table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        self._table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
-        self._table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        self._table.setColumnWidth(2, self._title_width())
+        header.setSectionsClickable(False)
+        header.setToolTip("拖动「歌曲」列头上的分隔线可左右调节宽度，双击分隔线可自适应内容")
+        header.sectionResized.connect(self._on_section_resized)
         self._table.setIconSize(QSize(_COVER_SIZE, _COVER_SIZE))
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -293,6 +299,30 @@ class LibraryWindow(QWidget):
         self._apply_filter()
 
     # ─── 分组 / 筛选 / 封面 ───
+
+    def _title_width(self):
+        """歌曲列宽度（记住用户拖动后的值）。"""
+        try:
+            w = int(Config.get("library_title_width", 280) or 280)
+        except (TypeError, ValueError):
+            w = 280
+        return max(120, w)
+
+    def _on_section_resized(self, index, _old, new):
+        # 只记歌曲列（歌手/专辑是 Stretch，会随窗口变化，不记录）
+        if index == 2 and new > 0:
+            Config.set("library_title_width", int(new))
+
+    def _fit_title_column(self):
+        """歌曲列按当前内容自适应（不超过 520px）。"""
+        self._table.resizeColumnToContents(2)
+        if self._table.columnWidth(2) > 520:
+            self._table.setColumnWidth(2, 520)
+        Config.set("library_title_width", self._table.columnWidth(2))
+
+    def _reset_title_column(self):
+        self._table.setColumnWidth(2, 280)
+        Config.set("library_title_width", 280)
 
     def _refresh_choices(self):
         for combo, field in (
@@ -696,6 +726,10 @@ class LibraryWindow(QWidget):
         menu.addSeparator()
         act_open = menu.addAction("打开所在文件夹")
         act_open.triggered.connect(self._open_folder)
+        menu.addSeparator()
+        m_col = menu.addMenu("列宽")
+        m_col.addAction("歌曲列自适应内容", self._fit_title_column)
+        m_col.addAction("歌曲列恢复默认宽度", self._reset_title_column)
         menu.exec(self._table.viewport().mapToGlobal(pos))
 
     def _open_folder(self):
