@@ -24,6 +24,11 @@ RULES_URLS = (
     "https://cdn.jsdelivr.net/gh/tenlon-m/az-player-j@master/rules/sources.json",
 )
 
+# 备用：GitHub API contents 接口（raw CDN 被墙时通常仍可用）
+API_URL = (
+    "https://api.github.com/repos/tenlon-m/az-player-j/contents/rules/sources.json?ref=master"
+)
+
 # 缓存有效期：一天
 TTL = 24 * 3600
 
@@ -129,17 +134,34 @@ def _fetch(url, timeout):
         )
 
 
+def _try_url(url, timeout):
+    resp = _fetch(url, timeout)
+    if resp.status_code != 200:
+        raise RuntimeError(f"HTTP {resp.status_code}")
+    return resp.json()
+
+
+def _try_github_api(timeout):
+    """走 GitHub API 的 contents 接口取文件（国内 raw CDN 常被墙，API 往往能通）。"""
+    import base64
+
+    resp = _fetch(API_URL, timeout)
+    if resp.status_code != 200:
+        raise RuntimeError(f"API HTTP {resp.status_code}")
+    content = (resp.json() or {}).get("content") or ""
+    if not content:
+        raise RuntimeError("API 未返回文件内容")
+    return json.loads(base64.b64decode(content).decode("utf-8"))
+
+
 def refresh(timeout=8):
     """从远程拉取最新规则。返回 (是否成功, 说明)。"""
     global _state
     errors = []
-    for url in RULES_URLS:
+    sources = [(u, "远程") for u in RULES_URLS] + [(None, "远程(API)")]
+    for url, source in sources:
         try:
-            resp = _fetch(url, timeout)
-            if resp.status_code != 200:
-                errors.append(f"HTTP {resp.status_code}")
-                continue
-            data = resp.json()
+            data = _try_github_api(timeout) if url is None else _try_url(url, timeout)
             ends = _clean(data.get("endpoints"))
             if not ends:
                 errors.append("规则文件里没有 endpoints")
@@ -149,7 +171,7 @@ def refresh(timeout=8):
                 "updated": str(data.get("updated") or ""),
                 "endpoints": ends,
                 "fetched_at": time.time(),
-                "source": "远程",
+                "source": source,
             }
             _write_cache(payload)
             with _lock:
