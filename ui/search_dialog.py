@@ -141,8 +141,10 @@ class SearchDialog(QDialog):
         for col, default in ((1, 240), (2, 120), (3, 150)):
             header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
             self._table.setColumnWidth(col, self._col_width(col, default))
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
+        self._table.setColumnWidth(4, 70)
+        self._table.setColumnWidth(5, 70)
         header.setSectionsClickable(False)
         header.setToolTip("拖动列头分隔线可左右调整列宽，双击分隔线自适应内容")
         header.sectionResized.connect(self._on_col_resized)
@@ -190,18 +192,36 @@ class SearchDialog(QDialog):
             return
         fm = self._table.fontMetrics()
         self._populating_cols = True
+        # 「平台 / 可下载」按内容收紧，并预留单元格内边距，避免被挤成省略号
+        for col, floor in ((4, 74), (5, 74)):
+            self._table.setColumnWidth(col, max(floor, self._table.sizeHintForColumn(col) + 26))
+        # 再把这几列占用的宽度预留出来，剩下的给「歌曲 / 歌手 / 专辑」
+        reserved = self._table.columnWidth(0) + self._table.columnWidth(4) + self._table.columnWidth(5)
+        avail = max(320, self._table.viewport().width() - reserved - 16)
+        need = {}
         for col, cap in ((1, 420), (2, 200), (3, 260)):
             width = 0
             for row in range(self._table.rowCount()):
                 item = self._table.item(row, col)
                 if item is not None:
                     width = max(width, fm.horizontalAdvance(item.text()))
-            self._table.setColumnWidth(col, min(cap, max(90, width + 28)))
-        # 内容比窗口窄时，把剩余宽度补给「专辑」列，避免右侧留白；比窗口宽则出现横向滚动条
-        viewport = self._table.viewport().width()
-        total = sum(self._table.columnWidth(c) for c in range(6))
-        if viewport > 0 and total < viewport:
-            self._table.setColumnWidth(3, self._table.columnWidth(3) + (viewport - total))
+            need[col] = min(cap, max(90, width + 28))
+        total = sum(need.values())
+        if total < avail:
+            # 内容比窗口窄：剩余宽度补给「专辑」列，避免右侧留白
+            need[3] += avail - total
+        elif total > avail:
+            # 略超窗口时优先压缩标题类列，尽量不立刻出滚动条；压到下限仍不够才滚动
+            floors = {1: 170, 2: 80, 3: 100}
+            over = total - avail
+            for col in (1, 3, 2):
+                cut = min(max(0, need[col] - floors[col]), over)
+                need[col] -= cut
+                over -= cut
+                if over <= 0:
+                    break
+        for col, width in need.items():
+            self._table.setColumnWidth(col, width)
         self._populating_cols = False
 
     def resizeEvent(self, event):
