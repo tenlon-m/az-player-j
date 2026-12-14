@@ -4,6 +4,7 @@ import html
 import json
 import re
 import time
+import uuid
 
 import requests
 
@@ -243,10 +244,23 @@ def _qishui_headers(cookie=None):
     return headers
 
 
-# ── 汽水：LunaPC 官方搜索接口 + 分享页免登录下载 ──
-# 官方搜索接口要求 LunaPC 的 UA、参数集与 X-Helios / X-Medusa 风控签名；
-# 签名过期或 Cookie 失效时，服务端都返回 HTTP 200 但 body 为空（见 _qishui_empty_hint）。
-# 下载则走 music.douyin.com 分享页 _ROUTER_DATA 里的明文试听直链，免登录、免签名。
+# ── 汽水：综合搜索通道（免签名）+ 分享页免登录下载 ──
+# 关键结论（实测 2026-12）：
+#   · /luna/pc/search/track 需要 App 逐请求签名（X-Helios / X-Medusa），无签名一律 HTTP 200 + 空 body；
+#   · /luna/pc/search/all（综合搜索）只要 device_platform=web + pc_web + Chrome UA 就返回明文 JSON，
+#     无需签名、无需 Cookie，歌曲在 result_groups[].data[].entity.track 里；
+#   · 下载仍走 music.douyin.com 分享页 _ROUTER_DATA 的明文直链，同样免登录、免签名。
+
+_QISHUI_WEB_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+)
+_QISHUI_WEB_FIXED = {
+    "aid": "386088",
+    "device_platform": "web",
+    "channel": "pc_web",
+    "search_method": "input",
+}
 
 _QISHUI_LUNA_UA = "LunaPC/3.5.1(408871041)"
 _QISHUI_SHARE_UA = (
@@ -294,33 +308,96 @@ def _qishui_sign_headers(cookie=None):
 
 
 def _qishui_empty_hint(cookie):
-    """搜索返回空响应时的提示。
-
-    重要事实：汽水搜索（api.qishui.com/luna/pc/search/track）要求官方客户端的
-    **逐请求签名**（X-Helios / X-Medusa），该签名由客户端里的 bdms.node + mssdk 动态生成，
-    没有可离线复刻的纯软件实现。程序内置的签名是固定的，服务端早已判失效，
-    所以无论 sessionid 多新，搜索都会返回 HTTP 200 + 空 body —— 这不是 Cookie 过期。
-    """
-    head = "汽水搜索接口返回空响应"
+    """所有汽水搜索通道都没拿到数据时的提示。"""
+    head = "汽水搜索没有返回数据"
     if not cookie:
         head += "（当前也没填写凭证）"
     return (
         head
-        + "。原因是该接口要求官方客户端的「逐请求签名」（X-Helios / X-Medusa）：\n"
-        "· 签名由汽水客户端里的 bdms.node + mssdk 动态生成，没有可离线复刻的纯软件实现；\n"
-        "· 程序内置的是固定签名，服务端早已判失效——所以无论 sessionid 多新，搜索都会返回空。\n"
-        "这与 Cookie 是否过期无关，不用反复重新登录。\n"
-        "可用替代：\n"
-        "① 「链接下载」：在汽水 App / 网页复制分享链接或整段分享文案，一行一个，可批量下载（不需要签名，最稳）；\n"
+        + "。程序依次试了两条通道：\n"
+        "① 综合搜索 /luna/pc/search/all（免签名，通常可用）；\n"
+        "② 旧歌曲接口 /luna/pc/search/track（要求 App 逐请求签名，服务端基本都拒）。\n"
+        "两条都空说明服务端临时风控或接口变动，稍后重试即可——这不代表 sessionid 过期。\n"
+        "兜底方式：\n"
+        "① 「链接下载」：在汽水 App / 网页复制分享链接或整段分享文案，一行一个，可批量下载（最稳）；\n"
         "② 改用酷我 / QQ音乐 / 酷狗 搜同名歌曲。"
     )
 
 
-def search_qishui(keyword, limit=30, cookie=None):
-    keyword = (keyword or "").strip()
-    if not keyword:
-        return [], "关键词为空"
-    cookie = qishui_cookie() if cookie is None else cookie
+def _qishui_track_item(track):
+    """把汽水 track 实体转成本程序的歌曲 dict。"""
+    if not isinstance(track, dict):
+        return None
+    tid = str(track.get("id") or "")
+    if not tid:
+        return None
+    artists = [a for a in (track.get("artists") or []) if isinstance(a, dict)]
+    album = track.get("album") if isinstance(track.get("album"), dict) else {}
+    album_name = album.get("name")
+    return {
+        "platform": "qishui",
+        "song_id": tid,
+        "title": track.get("name") or "未知歌曲",
+        "artist": "、".join(
+            a.get("simple_display_name") or a.get("name") or "" for a in artists
+        )
+        or "未知歌手",
+        "album": album_name if isinstance(album_name, str) else "",
+        "duration": int(float(track.get("duration") or 0)),
+    }
+
+
+def _qishui_collect(groups):
+    """从 result_groups 里抽出所有 track（综合搜索与歌曲搜索结构一致）。"""
+    songs, seen = [], set()
+    for group in groups or []:
+        for item in (group or {}).get("data") or []:
+            entity = (item or {}).get("entity") or {}
+            song = _qishui_track_item(entity.get("track"))
+            if song and song["song_id"] not in seen:
+                seen.add(song["song_id"])
+                songs.append(song)
+    return songs
+
+
+def _qishui_search_all(keyword, limit, cookie):
+    """综合搜索通道：免签名、免 Cookie，一次约返回 6 首最相关的歌。"""
+    params = dict(_QISHUI_WEB_FIXED)
+    params.update(
+        {
+            "q": keyword,
+            "keyword": keyword,
+            "cursor": "0",
+            "count": str(max(20, min(50, int(limit or 20)))),
+            "search_id": str(uuid.uuid4()),
+            "device_id": _QISHUI_DEVICE_ID,
+            "iid": "27960026095955",
+        }
+    )
+    headers = {"Accept": "application/json"}
+    if cookie:
+        headers["Cookie"] = cookie
+    resp = _session(_QISHUI_WEB_UA).get(
+        rules.endpoint("qishui_search_all", "https://api.qishui.com/luna/pc/search/all"),
+        params=params,
+        headers=headers,
+        timeout=15,
+    )
+    if resp.status_code != 200:
+        return [], f"综合搜索 HTTP {resp.status_code}"
+    if not (resp.text or "").strip():
+        return [], "综合搜索空响应"
+    try:
+        data = resp.json()
+    except ValueError:
+        return [], "综合搜索返回非 JSON"
+    if data.get("status_code") not in (0, None):
+        return [], f"综合搜索错误码 {data.get('status_code')}"
+    return _qishui_collect(data.get("result_groups"))[: max(1, int(limit or 30))], ""
+
+
+def _qishui_search_signed(keyword, limit, cookie):
+    """旧歌曲接口（要求 App 逐请求签名，通常被判空，留作回退与兼容）。"""
     params = dict(_QISHUI_LUNA_FIXED)
     params.update(
         {
@@ -332,51 +409,43 @@ def search_qishui(keyword, limit=30, cookie=None):
             "cursor": "0",
         }
     )
-    try:
-        resp = _session(_QISHUI_LUNA_UA).get(
-            rules.endpoint("qishui_search"),
-            params=params,
-            headers=_qishui_sign_headers(cookie),
-            timeout=15,
-        )
-    except Exception as e:
-        return [], f"汽水搜索请求失败：{e}"
+    resp = _session(_QISHUI_LUNA_UA).get(
+        rules.endpoint("qishui_search"),
+        params=params,
+        headers=_qishui_sign_headers(cookie),
+        timeout=15,
+    )
     if resp.status_code != 200:
-        return [], f"汽水搜索接口返回 HTTP {resp.status_code}"
+        return [], f"歌曲接口 HTTP {resp.status_code}"
     if not (resp.text or "").strip():
-        return [], _qishui_empty_hint(cookie)
+        return [], "歌曲接口空响应（签名被拒）"
     try:
         data = resp.json()
     except ValueError:
-        return [], "汽水搜索返回非 JSON（可能被登录页/风控页拦截）"
+        return [], "歌曲接口返回非 JSON"
     if data.get("status_code") not in (0, None):
-        return [], f"汽水搜索接口错误码 {data.get('status_code')}：{data.get('status_msg', '')}"
+        return [], f"歌曲接口错误码 {data.get('status_code')}"
+    return _qishui_collect(data.get("result_groups"))[: max(1, int(limit or 30))], ""
 
-    songs = []
-    for group in data.get("result_groups") or []:
-        for item in group.get("data") or []:
-            track = (item.get("entity") or {}).get("track") or {}
-            tid = str(track.get("id") or "")
-            if not tid:
-                continue
-            artists = [a for a in (track.get("artists") or []) if isinstance(a, dict)]
-            album = track.get("album") if isinstance(track.get("album"), dict) else {}
-            songs.append(
-                {
-                    "platform": "qishui",
-                    "song_id": tid,
-                    "title": track.get("name") or "未知歌曲",
-                    "artist": "、".join(
-                        a.get("simple_display_name") or a.get("name") or "" for a in artists
-                    )
-                    or "未知歌手",
-                    "album": album.get("name", ""),
-                    "duration": int(float(track.get("duration") or 0)),
-                }
-            )
-    if not songs:
-        return [], "汽水未返回匹配歌曲（关键词无结果，或本次请求被判为无签名）"
-    return songs, ""
+
+def search_qishui(keyword, limit=30, cookie=None):
+    keyword = (keyword or "").strip()
+    if not keyword:
+        return [], "关键词为空"
+    cookie = qishui_cookie() if cookie is None else cookie
+    reasons = []
+    for name, fn in (("综合搜索", _qishui_search_all), ("歌曲接口", _qishui_search_signed)):
+        try:
+            songs, err = fn(keyword, limit, cookie)
+        except Exception as e:
+            songs, err = [], f"{name}请求失败：{e}"
+        if songs:
+            return songs, ""
+        if err:
+            reasons.append(err)
+    if any("空响应" in r for r in reasons):
+        return [], _qishui_empty_hint(cookie)
+    return [], "；".join(reasons) or "汽水未返回匹配歌曲"
 
 
 def probe_qishui_session(text, keyword="周杰伦"):

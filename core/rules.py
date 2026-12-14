@@ -53,6 +53,7 @@ DEFAULT_ENDPOINTS = {
     "qq_lyric": "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg",
     # 汽水
     "qishui_search": "https://api.qishui.com/luna/pc/search/track",
+    "qishui_search_all": "https://api.qishui.com/luna/pc/search/all",
     "qishui_share": "https://music.douyin.com/qishui/share/track",
 }
 

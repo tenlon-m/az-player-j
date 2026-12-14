@@ -322,15 +322,15 @@ class SearchDialog(QDialog):
         self._autofit_columns()
 
     def _offer_qishui_fallback(self):
-        """汽水搜索被签名拦下时，给两条能走通的路。"""
+        """汽水两条搜索通道都没出结果时，给两条能走通的路。"""
         box = QMessageBox(self)
-        box.setWindowTitle("汽水搜索暂不可用")
+        box.setWindowTitle("汽水搜索这次没结果")
         box.setIcon(QMessageBox.Icon.Warning)
         box.setText(
-            "汽水搜索接口返回空响应，原因是它要求官方客户端的「逐请求签名」"
-            "（X-Helios / X-Medusa），与你的 sessionid 新旧无关。\n\n"
-            "① 「链接下载」粘汽水分享链接（可一次粘多行批量下载）—— 不依赖签名，最稳；\n"
-            "② 改用酷我 / QQ音乐 / 酷狗 搜同名歌曲。"
+            "综合搜索与歌曲接口都返回了空响应，多半是服务端临时风控（与 sessionid 是否过期无关）。\n\n"
+            "① 「链接下载」粘汽水分享链接 / 整段分享文案（可一次粘多行批量下载）—— 不依赖登录，最稳；\n"
+            "② 改用酷我 / QQ音乐 / 酷狗 搜同名歌曲；\n"
+            "③ 稍等一两分钟再搜一次。"
         )
         btn_kugou = box.addButton("改用酷我搜索", QMessageBox.ButtonRole.AcceptRole)
         btn_link = box.addButton("链接下载", QMessageBox.ButtonRole.ActionRole)

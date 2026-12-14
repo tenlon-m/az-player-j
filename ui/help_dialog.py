@@ -112,7 +112,7 @@ _SEARCH = _page("""
 <tr><td>酷狗</td><td>可用</td><td>免费曲可下；带「需付费」标记的会员曲下不了</td></tr>
 <tr><td>酷我</td><td>可用，无需登录</td><td>128k mp3 直链，免登录、免签名，成功率最高</td></tr>
 <tr><td>QQ音乐</td><td>可用，无需登录</td><td>搜索免登录；下载整曲需填 Cookie（uin + qm_keyst），按账号权益放行</td></tr>
-<tr><td>汽水</td><td>受限（搜索要求 App 逐请求签名，程序无法生成）</td><td>「链接下载」粘分享链接/整段文案最稳，支持一次多行批量，能带歌词</td></tr>
+<tr><td>汽水</td><td>可用，无需登录</td><td>走综合搜索 /search/all，免登录免签名；下载走分享页直链，能带歌词</td></tr>
 </table>
 <p>平台可以按需启用/停用，接口地址也能远程更新，详见手册的「音源管理」页。</p>
 <p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">搜索结果里的「可下载」列</p>
@@ -132,7 +132,7 @@ _SEARCH = _page("""
 <p>在汽水 App 里分享歌曲 → 复制链接（或「复制分享文案」整段），然后在搜索窗口点「链接下载」粘贴，例如：<br>
 <code>https://music.douyin.com/qishui/share/track?track_id=6789508454059870209</code><br>
 也可以只贴 <code>6789508454059870209</code>；<b>整段分享文案</b>直接粘也行，程序会自动找出 track_id。<br>
-<b>支持一次多行</b>：一行一个链接/文案，粘完会按并发批量下载到指定目录。这条路不依赖登录与签名，是汽水最稳的通道。</p>
+<b>支持一次多行</b>：一行一个链接/文案，粘完会按并发批量下载到指定目录。适合把别人分享的一批歌一次下完。</p>
 <p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">常见失败原因</p>
 <ul>
 <li>「需要付费 / 会员」：平台版权限制，换平台或换其他版本（如翻唱、纯音乐版）。</li>
@@ -180,22 +180,21 @@ _QQ = _page(r"""
 """)
 
 _QISHUI = _page("""
-<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">流程总览</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">填写凭证的步骤（可选，不填也能搜能下）</p>
 <ol>
-<li>在 Edge / Chrome 打开 <b>https://music.douyin.com</b>，扫码或手机号登录（这一步必须在浏览器里做过一次，sessionid 只存在于浏览器的登录态里）。</li>
+<li>在 Edge / Chrome 打开 <b>https://music.douyin.com</b>，扫码或手机号登录（sessionid 只存在于浏览器的登录态里）。</li>
 <li>按下面的「方法一」用 F12 复制 <code>sessionid</code>（或「方法二」复制整串 Cookie）。</li>
-<li>回到凭证窗口粘贴，点 <b>测试搜索</b> 验证，成功即生效（输入会自动保存）。</li>
+<li>回到凭证窗口粘贴，点 <b>测试搜索</b> 看通道是否正常（输入会自动保存）。</li>
 </ol>
 <p><b>为什么不做「一键从浏览器读取」？</b>Windows 下 Chrome / Edge 运行时会独占锁定 Cookie 数据库，
 外部程序（包括本程序）读不到；关掉浏览器能读，但流程并不比 F12 复制更快，所以这个按钮已移除，只保留手动方式。</p>
-<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">先说结论（很重要）</p>
-<p>汽水搜索接口 <code>api.qishui.com/luna/pc/search/track</code> 要求官方客户端的 <b>逐请求签名</b>
-（<code>X-Helios</code> / <code>X-Medusa</code>）。这个签名由汽水客户端里的 <code>bdms.node</code> + <code>mssdk</code>
-动态生成，<b>没有可离线复刻的纯软件实现</b>；程序内置的是固定签名，服务端早已判失效。<br>
-结果是：<b>无论你的 sessionid 多新，搜索都会返回 HTTP 200 空响应</b>——这不是 Cookie 过期，反复重新登录也没用。<br>
-真正能下汽水歌的方式是搜索窗口的 <b>「链接下载」</b>：在汽水 App / 网页复制分享链接或整段分享文案，一行一个，可批量下载。
-它不需要登录、不需要签名，实测能拿到音频直链和歌词。</p>
-<p>下面的 sessionid 获取方法仍然保留——将来的「本机签名器」方案会用到它，现在可以先跳过。</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">先说结论</p>
+<p><b>搜汽水的歌不需要登录、不需要填任何凭证</b>：在搜索窗口选「汽水」，输入歌名直接搜就行。<br>
+原理：/<code>luna/pc/search/track</code> 那个老接口确实要求 App 逐请求签名（<code>X-Helios</code> / <code>X-Medusa</code>），
+但 <b>综合搜索接口 <code>/luna/pc/search/all</code> 免签名</b>（只要 <code>device_platform=web</code> + <code>pc_web</code> + 普通浏览器 UA），
+返回的 <code>result_groups[].data[].entity.track</code> 就是歌曲列表，程序已改走这条路。<br>
+下载同样免登录：走分享页 <code>_ROUTER_DATA</code> 的明文直链，还能顺带取歌词。</p>
+<p>所以本页的 sessionid <b>是可选项</b>，留空一样能搜能下；它只在将来接入 App 端更高音质时会用到。</p>
 
 <p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">这个输入框填什么</p>
 <p>要填的是汽水音乐（抖音音乐）网页版的登录凭证 <code>sessionid</code>——一串很长的字母数字。<br>
@@ -210,9 +209,9 @@ _QISHUI = _page("""
 <li>在右侧列表里找 <b>Name</b> 为 <code>sessionid</code> 的那一行，双击 <b>Value</b> 列全选，Ctrl+C 复制。
   这一行通常标着 HttpOnly，属于正常现象。</li>
 <li>回到播放器：右键 → <b>⚙ 设置 → 汽水登录凭证</b>，粘贴到输入框。</li>
-<li>点 <b>保存并关闭</b>。想验证接口状态可以点 <b>检测接口状态</b>：<br>
-显示「✅ 接口可用」说明当日签名恰好被接受，可以直接搜；<br>
-显示「ℹ 服务端拒绝（空响应）」属正常情况，说明签名失效——<b>与你的 sessionid 无关</b>，改用「链接下载」即可。</li>
+<li>点 <b>保存并关闭</b>。想确认通道是否正常可以点 <b>测试搜索</b>：<br>
+显示「✅ 汽水搜索正常」说明可以正常搜歌；<br>
+显示「ℹ 这条通道这次没给数据」说明服务端临时风控，稍后重试或改用「链接下载」即可。</li>
 </ol>
 <p><b>小技巧</b>：在 Cookies 面板顶部的过滤框输入 <code>sessionid</code>，可以直接筛出这一行。</p>
 
@@ -237,9 +236,8 @@ _QISHUI = _page("""
 <li>退出登录、换设备、长时间不活跃后，旧串会失效，需要重新复制一次。</li>
 <li><b>输入即保存</b>：在输入框里改完内容，约 0.7 秒后自动写入配置；直接关窗口也不会丢，下次打开会自动回填。
   保存位置在窗口底部固定写着（程序目录的 <code>config.json</code>，字段名 <code>qishui_sessionid</code>）。</li>
-<li>搜索返回 <b>「空响应」</b>并不说明串填错了：如本节开头所述，汽水搜索要 App 逐请求签名，
-  内置固定签名会被服务端拒绝，所以换多新的 sessionid 结果都一样。
-  <b>正确做法</b>：用搜索窗口的 <b>「链接下载」</b> 粘分享链接 / 整段分享文案（支持一次多行批量下载，不依赖签名，最稳）。</li>
+<li>搜索返回 <b>「空响应」</b>时先重试一次：程序会依次试综合搜索（免签名）和老歌曲接口。两条都空多半是服务端临时风控，
+  与 sessionid 新旧无关。<b>兜底</b>：用搜索窗口的 <b>「链接下载」</b> 粘分享链接 / 整段分享文案（支持一次多行批量）。</li>
 <li>进阶里的 <code>X-Helios</code> / <code>X-Medusa</code>：如果你能从 F12（过滤 <code>search/track</code>）里复制到<b>当前请求</b>的这两个头，
   粘进来短时间可能可用；但它们通常是逐请求生成的，几分钟到几小时后又会失效，<b>不是长期方案</b>。</li>
 <li>凭证以明文存在 <code>config.json</code> 里，别把这个文件传到公开仓库或发给他人。</li>
@@ -249,7 +247,7 @@ _QISHUI = _page("""
 _FAQ = _page("""
 <p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">搜索一直是 0 首</p>
 <ul>
-<li>汽水：这是签名限制（不是 sessionid 问题，详见「汽水凭证」页）。程序会弹窗让你二选一：
+<li>汽水：综合搜索（免签名）正常都能出结果；两条通道都空时会弹窗给出选项——
   <b>链接下载</b>（粘分享文案，支持多行批量，实测可用，含歌词/时长）或 <b>改用酷我搜同名歌曲</b>。</li>
 <li>网易云 / 酷狗 / QQ音乐：换个关键词（去掉「DJ版」「现场版」等后缀），或检查网络。</li>
 </ul>
@@ -343,8 +341,8 @@ _SOURCES = _page(r"""
 128k mp3 直链基本都能下（目前五个平台里下歌成功率最高）。</li>
 <li><b>QQ音乐</b>：搜索免登录；下载整曲要在「QQ 音乐凭证」里填登录 Cookie
 （uin + qm_keyst），按账号权益放行——会员曲只要你自己有会员就能下。</li>
-<li><b>汽水</b>：搜索用 LunaPC 官方接口，需要登录 Cookie，且受签名风控影响；
-下载走分享页直链，不需要登录。</li>
+<li><b>汽水</b>：搜索走综合搜索接口 <code>/luna/pc/search/all</code>，<b>免登录、免签名</b>；
+下载走分享页明文直链，同样不需要登录。凭证是可选项。</li>
 </ul>
 
 <h3>音源管理窗口</h3>
@@ -356,7 +354,7 @@ _SOURCES = _page(r"""
 显示「✅ 可用 · 直链正常」才是真的能下；只有搜索结果、解析不到直链的会标 ⚠。</li>
 <li><b>更新接口规则</b>：从 GitHub 拉最新的接口地址清单（<code>rules/sources.json</code>），
 保存到本地 <code>rules_cache.json</code>，下次启动沿用。</li>
-<li><b>汽水凭证</b>：粘贴 sessionid 或整串 Cookie，点「保存并测试」立即验证。</li>
+<li><b>汽水凭证</b>：可选。粘贴 sessionid 或整串 Cookie，点「测试搜索」试搜一首（不填也能搜能下）。</li>
 </ul>
 
 <h3>规则自动更新能修什么、不能修什么</h3>
