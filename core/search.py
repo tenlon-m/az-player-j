@@ -294,19 +294,25 @@ def _qishui_sign_headers(cookie=None):
 
 
 def _qishui_empty_hint(cookie):
-    """空响应时按「有没有填凭证」给不同提示，避免把过期说成签名问题。"""
+    """搜索返回空响应时的提示。
+
+    重要事实：汽水搜索（api.qishui.com/luna/pc/search/track）要求官方客户端的
+    **逐请求签名**（X-Helios / X-Medusa），该签名由客户端里的 bdms.node + mssdk 动态生成，
+    没有可离线复刻的纯软件实现。程序内置的签名是固定的，服务端早已判失效，
+    所以无论 sessionid 多新，搜索都会返回 HTTP 200 + 空 body —— 这不是 Cookie 过期。
+    """
+    head = "汽水搜索接口返回空响应"
     if not cookie:
-        return (
-            "汽水搜索需要登录凭证，当前没有填写：\n"
-            "① 点搜索窗口的「凭证」，把浏览器登录 music.douyin.com 后的 sessionid 粘进去；\n"
-            "② 或者直接用「链接下载」粘汽水分享链接（这条路不需要凭证，最稳）。"
-        )
+        head += "（当前也没填写凭证）"
     return (
-        "汽水搜索返回空响应（HTTP 200 但无内容），两种可能：\n"
-        "① Cookie 已过期——在浏览器重新登录 music.douyin.com，重新复制 sessionid；\n"
-        "② LunaPC 风控签名（X-Medusa）过期——在凭证窗口「进阶签名」里粘一份新的 "
-        "X-Helios / X-Medusa。\n"
-        "临时办法：用「链接下载」粘汽水分享链接，或切到酷我 / QQ音乐搜同名歌曲。"
+        head
+        + "。原因是该接口要求官方客户端的「逐请求签名」（X-Helios / X-Medusa）：\n"
+        "· 签名由汽水客户端里的 bdms.node + mssdk 动态生成，没有可离线复刻的纯软件实现；\n"
+        "· 程序内置的是固定签名，服务端早已判失效——所以无论 sessionid 多新，搜索都会返回空。\n"
+        "这与 Cookie 是否过期无关，不用反复重新登录。\n"
+        "可用替代：\n"
+        "① 「链接下载」：在汽水 App / 网页复制分享链接或整段分享文案，一行一个，可批量下载（不需要签名，最稳）；\n"
+        "② 改用酷我 / QQ音乐 / 酷狗 搜同名歌曲。"
     )
 
 

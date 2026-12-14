@@ -88,6 +88,8 @@ class SearchDialog(QDialog):
         self.results = []
         self._thread = None
         self._dl_thread = None
+        self._populating_cols = True
+        self._cols_manual = bool(Config.get("search_cols_manual", False))
 
         layout = QVBoxLayout(self)
 
@@ -132,13 +134,22 @@ class SearchDialog(QDialog):
 
         self._table = QTableWidget(0, 6)
         self._table.setHorizontalHeaderLabels(["", "歌曲", "歌手", "专辑", "平台", "可下载"])
+        header = self._table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         self._table.setColumnWidth(0, 30)
-        self._table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        self._table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self._table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        self._table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        self._table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        self._table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        # 歌曲 / 歌手 / 专辑：可拖动调宽（Interactive），宽度记住；内容超长时自动出横向滚动条
+        for col, default in ((1, 240), (2, 120), (3, 150)):
+            header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
+            self._table.setColumnWidth(col, self._col_width(col, default))
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionsClickable(False)
+        header.setToolTip("拖动列头分隔线可左右调整列宽，双击分隔线自适应内容")
+        header.sectionResized.connect(self._on_col_resized)
+        self._table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._table.setWordWrap(False)
+        self._table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self._populating_cols = False
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self._table.doubleClicked.connect(self._on_double_click)
@@ -154,6 +165,49 @@ class SearchDialog(QDialog):
 
         self.selected_item = None
         self._on_platform_changed()
+
+    # ─── 列宽 ───
+
+    _COL_KEYS = {1: "search_col_title", 2: "search_col_artist", 3: "search_col_album"}
+
+    def _col_width(self, col, default):
+        try:
+            return max(60, int(Config.get(self._COL_KEYS[col], default)))
+        except (TypeError, ValueError):
+            return default
+
+    def _on_col_resized(self, col, _old, new):
+        """用户拖动列宽时记住（程序自动定宽时忽略）。"""
+        if self._populating_cols or col not in self._COL_KEYS or new <= 0:
+            return
+        Config.set(self._COL_KEYS[col], int(new))
+        Config.set("search_cols_manual", True)
+        self._cols_manual = True
+
+    def _autofit_columns(self):
+        """按内容自动定宽（用户手动调过列宽后不再自动改）。"""
+        if self._cols_manual or self._table.rowCount() == 0:
+            return
+        fm = self._table.fontMetrics()
+        self._populating_cols = True
+        for col, cap in ((1, 420), (2, 200), (3, 260)):
+            width = 0
+            for row in range(self._table.rowCount()):
+                item = self._table.item(row, col)
+                if item is not None:
+                    width = max(width, fm.horizontalAdvance(item.text()))
+            self._table.setColumnWidth(col, min(cap, max(90, width + 28)))
+        # 内容比窗口窄时，把剩余宽度补给「专辑」列，避免右侧留白；比窗口宽则出现横向滚动条
+        viewport = self._table.viewport().width()
+        total = sum(self._table.columnWidth(c) for c in range(6))
+        if viewport > 0 and total < viewport:
+            self._table.setColumnWidth(3, self._table.columnWidth(3) + (viewport - total))
+        self._populating_cols = False
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if getattr(self, "_table", None) is not None and not self._cols_manual:
+            self._autofit_columns()
 
     # ─── 搜索 ───
 
@@ -245,23 +299,25 @@ class SearchDialog(QDialog):
             self._table.setItem(i, 3, QTableWidgetItem(item.get("album", "")))
             self._table.setItem(i, 4, QTableWidgetItem(platform_name(item.get("platform", ""))))
             self._table.setItem(i, 5, QTableWidgetItem(self._availability(item)))
+        self._autofit_columns()
 
     def _offer_qishui_fallback(self):
-        """汽水搜索被风控拦下时，给两条能走通的路。"""
+        """汽水搜索被签名拦下时，给两条能走通的路。"""
         box = QMessageBox(self)
         box.setWindowTitle("汽水搜索暂不可用")
         box.setIcon(QMessageBox.Icon.Warning)
         box.setText(
-            "汽水官方搜索接口返回空响应（风控签名过期或被限流），与 sessionid 无关。\n\n"
-            "① 「链接下载」粘汽水分享链接 —— 不依赖签名，最稳；\n"
-            "② 改用酷狗搜同名歌曲。"
+            "汽水搜索接口返回空响应，原因是它要求官方客户端的「逐请求签名」"
+            "（X-Helios / X-Medusa），与你的 sessionid 新旧无关。\n\n"
+            "① 「链接下载」粘汽水分享链接（可一次粘多行批量下载）—— 不依赖签名，最稳；\n"
+            "② 改用酷我 / QQ音乐 / 酷狗 搜同名歌曲。"
         )
-        btn_kugou = box.addButton("改用酷狗搜索", QMessageBox.ButtonRole.AcceptRole)
+        btn_kugou = box.addButton("改用酷我搜索", QMessageBox.ButtonRole.AcceptRole)
         btn_link = box.addButton("链接下载", QMessageBox.ButtonRole.ActionRole)
         box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() is btn_kugou:
-            idx = self._platform.findData("kugou")
+            idx = self._platform.findData("kuwo")
             if idx >= 0:
                 self._platform.setCurrentIndex(idx)
             self._do_search()
@@ -315,26 +371,49 @@ class SearchDialog(QDialog):
     # ─── 链接下载（汽水兜底） ───
 
     def _download_from_link(self):
-        text, ok = QInputDialog.getText(
-            self, "链接下载",
-            "粘贴汽水音乐分享链接或 track_id：\n（例：https://music.douyin.com/qishui/share/track?track_id=6789508454059870209）",
-            QLineEdit.EchoMode.Normal,
+        text, ok = QInputDialog.getMultiLineText(
+            self,
+            "链接下载（支持多行批量）",
+            "粘贴汽水音乐分享链接 / 分享文案 / track_id，一行一个：\n"
+            "（例：https://music.douyin.com/qishui/share/track?track_id=6789508454059870209）\n"
+            "整段分享文案也可以直接粘，程序会自动找出 track_id。",
             "",
         )
-        if not ok or not text.strip():
+        if not ok or not (text or "").strip():
             return
-        track_id = parse_qishui_track_id(text)
-        if not track_id:
+        ids = []
+        for line in text.splitlines():
+            tid = parse_qishui_track_id(line)
+            if tid and tid not in ids:
+                ids.append(tid)
+        if not ids:
             QMessageBox.warning(self, "链接下载", "没能从输入里识别出 track_id。")
             return
-        self.selected_item = {
-            "platform": "qishui",
-            "song_id": track_id,
-            "title": f"汽水-{track_id[-6:]}",
-            "artist": "",
-        }
-        self._status.setText(f"已识别 track_id={track_id}，开始下载...")
-        self.accept()
+
+        items = [
+            {
+                "platform": "qishui",
+                "song_id": tid,
+                "title": f"汽水-{tid[-6:]}",
+                "artist": "",
+            }
+            for tid in ids
+        ]
+        if len(items) == 1:
+            self.selected_item = items[0]
+            self._status.setText(f"已识别 track_id={ids[0]}，开始下载...")
+            self.accept()
+            return
+
+        save_dir = QFileDialog.getExistingDirectory(
+            self, "选择保存路径", Config.get("download_dir")
+        )
+        if not save_dir:
+            return
+        Config.set("download_dir", save_dir)
+        Config.set("library_dir", save_dir)
+        self._status.setText(f"识别到 {len(items)} 个 track_id，开始批量下载...")
+        self._start_batch(items, save_dir)
 
     # ─── 下载 ───
 

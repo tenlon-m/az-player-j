@@ -127,12 +127,16 @@ class QishuiDialog(QDialog):
         layout.addWidget(title)
 
         tip = QLabel(
-            "先在浏览器打开 music.douyin.com 登录，再用 F12 复制 sessionid 粘到这里"
-            "（详细步骤见「获取方法」）。\n"
-            "输入框里的内容会自动保存，关掉窗口再打开仍在（保存位置见窗口底部）。"
+            "汽水搜索接口要求官方客户端的「逐请求签名」（X-Helios / X-Medusa），"
+            "该签名只能由汽水客户端里的 bdms.node 动态生成，程序无法离线复刻。\n"
+            "所以：<b>即使粘贴刚登录拿到的 sessionid，搜索也会返回空</b>——这是签名限制，不是你的 Cookie 过期。\n"
+            "想下汽水歌，请用搜索窗口的「链接下载」：在汽水 App / 网页复制分享链接或整段分享文案，"
+            "一行一个，可批量下载（不需要登录也不需要签名）。\n"
+            "这里的 sessionid 只在将来启用「本机签名器」时才会被用到，可以先留空。"
         )
         tip.setObjectName("hint")
         tip.setWordWrap(True)
+        tip.setTextFormat(Qt.TextFormat.RichText)
         layout.addWidget(tip)
 
         row = QHBoxLayout()
@@ -198,8 +202,8 @@ class QishuiDialog(QDialog):
 
         bottom = QHBoxLayout()
         bottom.setSpacing(8)
-        self._btn_test = QPushButton("测试搜索")
-        self._btn_test.setToolTip("用当前输入试搜一次，不保存")
+        self._btn_test = QPushButton("检测接口状态")
+        self._btn_test.setToolTip("试搜一次，判断汽水搜索接口的签名是否可用（不保存）")
         self._btn_test.clicked.connect(self._test)
         self._btn_help = QPushButton("获取方法")
         self._btn_help.setToolTip("在用户手册里查看详细的获取步骤（F12 复制 / 整串 Cookie / App 抓包）")
@@ -286,10 +290,13 @@ class QishuiDialog(QDialog):
         kw = "周杰伦"
         text = self._edit.text().strip()
         if not text:
-            self._set_status("⚠ 请先填写 sessionid 再测试。")
+            self._set_status(
+                "⚠ 请先填写 sessionid 再检测。\n"
+                "提示：搜索失败与 sessionid 无关（签名限制），检测结果多半会显示「签名不可用」。"
+            )
             return
         self._btn_test.setEnabled(False)
-        self._set_status(f"正在用 {platform_name('qishui')} 接口测试搜索「{kw}」...")
+        self._set_status(f"正在用 {platform_name('qishui')} 搜索接口探测「{kw}」...")
         self._thread = _TestThread(text, kw)
         self._thread.done.connect(self._on_tested)
         self._thread.start()
@@ -298,11 +305,21 @@ class QishuiDialog(QDialog):
         self._btn_test.setEnabled(True)
         if songs:
             titles = " / ".join(s.get("title", "") for s in songs[:3])
-            self._set_status(f"✅ 成功，返回 {len(songs)} 首：{titles}")
-        else:
-            self._set_status(f"❌ 失败：{err or '无结果'}")
-            if err:
-                QMessageBox.information(self, "测试结果", err)
+            self._set_status(
+                f"✅ 接口可用，返回 {len(songs)} 首：{titles}\n"
+                "说明当前签名被服务端接受，可以直接在搜索窗口搜汽水歌。"
+            )
+            return
+        if err and ("空响应" in err):
+            self._set_status(
+                "ℹ 服务端拒绝了这次请求（HTTP 200 空响应），原因是逐请求签名（X-Helios / X-Medusa）失效。\n"
+                "这不是你的 sessionid 过期，重新登录复制也没用。请用「链接下载」："
+                "复制汽水分享链接或整段分享文案粘贴，可批量下载。"
+            )
+            return
+        self._set_status(f"❌ 失败：{err or '无结果'}")
+        if err:
+            QMessageBox.information(self, "检测结果", err)
 
     def closeEvent(self, event):
         self._flush_session()

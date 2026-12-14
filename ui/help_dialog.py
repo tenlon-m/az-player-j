@@ -112,7 +112,7 @@ _SEARCH = _page("""
 <tr><td>酷狗</td><td>可用</td><td>免费曲可下；带「需付费」标记的会员曲下不了</td></tr>
 <tr><td>酷我</td><td>可用，无需登录</td><td>128k mp3 直链，免登录、免签名，成功率最高</td></tr>
 <tr><td>QQ音乐</td><td>可用，无需登录</td><td>搜索免登录；下载整曲需填 Cookie（uin + qm_keyst），按账号权益放行</td></tr>
-<tr><td>汽水</td><td>受限（需登录凭证 + App 风控签名）</td><td>「链接下载」粘分享链接最稳，能带歌词；搜索被拦时会弹窗提示改酷狗</td></tr>
+<tr><td>汽水</td><td>受限（搜索要求 App 逐请求签名，程序无法生成）</td><td>「链接下载」粘分享链接/整段文案最稳，支持一次多行批量，能带歌词</td></tr>
 </table>
 <p>平台可以按需启用/停用，接口地址也能远程更新，详见手册的「音源管理」页。</p>
 <p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">搜索结果里的「可下载」列</p>
@@ -122,11 +122,17 @@ _SEARCH = _page("""
 <li>勾选若干首 → 点「下载」（不勾选时默认下载当前选中行，再没有就下载全部结果）→ 选保存目录。</li>
 <li>批量下载结束后会弹出成功数量，若有失败会列出每首的原因。</li>
 <li>双击某一行＝直接下载这一首。</li>
+<li>批量下载是 <b>3 路并发</b>，进度按「已完成/总数」显示。</li>
 </ul>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">列宽与横向滚动条</p>
+<p>结果表格的「歌曲 / 歌手 / 专辑」三列都可以拖动列头分隔线左右调宽，<b>双击</b>分隔线按内容自适应；宽度会被记住。<br>
+长标题不会再被挤成一团：内容比窗口宽时，表格底部自动出现横向滚动条；内容较窄时剩余空间补给「专辑」列，不会右侧留白。<br>
+想恢复默认：右键表格 → <b>列宽</b> → 恢复。</p>
 <p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">汽水「链接下载」</p>
-<p>在汽水 App 里分享歌曲 → 复制链接，或直接拿到 track_id，然后在搜索窗口点「链接下载」粘贴，例如：<br>
+<p>在汽水 App 里分享歌曲 → 复制链接（或「复制分享文案」整段），然后在搜索窗口点「链接下载」粘贴，例如：<br>
 <code>https://music.douyin.com/qishui/share/track?track_id=6789508454059870209</code><br>
-也可以只贴 <code>6789508454059870209</code>。这是搜索被风控时的兜底通道。</p>
+也可以只贴 <code>6789508454059870209</code>；<b>整段分享文案</b>直接粘也行，程序会自动找出 track_id。<br>
+<b>支持一次多行</b>：一行一个链接/文案，粘完会按并发批量下载到指定目录。这条路不依赖登录与签名，是汽水最稳的通道。</p>
 <p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">常见失败原因</p>
 <ul>
 <li>「需要付费 / 会员」：平台版权限制，换平台或换其他版本（如翻唱、纯音乐版）。</li>
@@ -182,7 +188,16 @@ _QISHUI = _page("""
 </ol>
 <p><b>为什么不做「一键从浏览器读取」？</b>Windows 下 Chrome / Edge 运行时会独占锁定 Cookie 数据库，
 外部程序（包括本程序）读不到；关掉浏览器能读，但流程并不比 F12 复制更快，所以这个按钮已移除，只保留手动方式。</p>
-<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">先搞清楚这里要填什么</p>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">先说结论（很重要）</p>
+<p>汽水搜索接口 <code>api.qishui.com/luna/pc/search/track</code> 要求官方客户端的 <b>逐请求签名</b>
+（<code>X-Helios</code> / <code>X-Medusa</code>）。这个签名由汽水客户端里的 <code>bdms.node</code> + <code>mssdk</code>
+动态生成，<b>没有可离线复刻的纯软件实现</b>；程序内置的是固定签名，服务端早已判失效。<br>
+结果是：<b>无论你的 sessionid 多新，搜索都会返回 HTTP 200 空响应</b>——这不是 Cookie 过期，反复重新登录也没用。<br>
+真正能下汽水歌的方式是搜索窗口的 <b>「链接下载」</b>：在汽水 App / 网页复制分享链接或整段分享文案，一行一个，可批量下载。
+它不需要登录、不需要签名，实测能拿到音频直链和歌词。</p>
+<p>下面的 sessionid 获取方法仍然保留——将来的「本机签名器」方案会用到它，现在可以先跳过。</p>
+
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">这个输入框填什么</p>
 <p>要填的是汽水音乐（抖音音乐）网页版的登录凭证 <code>sessionid</code>——一串很长的字母数字。<br>
 它等价于你的登录态，<b>不要发给别人，也不要提交到 Git 仓库</b>。</p>
 
@@ -195,7 +210,9 @@ _QISHUI = _page("""
 <li>在右侧列表里找 <b>Name</b> 为 <code>sessionid</code> 的那一行，双击 <b>Value</b> 列全选，Ctrl+C 复制。
   这一行通常标着 HttpOnly，属于正常现象。</li>
 <li>回到播放器：右键 → <b>⚙ 设置 → 汽水登录凭证</b>，粘贴到输入框。</li>
-<li>点 <b>测试搜索</b>：显示「✅ 成功，返回 N 首」就说明凭证可用；点 <b>保存</b> 生效。</li>
+<li>点 <b>保存并关闭</b>。想验证接口状态可以点 <b>检测接口状态</b>：<br>
+显示「✅ 接口可用」说明当日签名恰好被接受，可以直接搜；<br>
+显示「ℹ 服务端拒绝（空响应）」属正常情况，说明签名失效——<b>与你的 sessionid 无关</b>，改用「链接下载」即可。</li>
 </ol>
 <p><b>小技巧</b>：在 Cookies 面板顶部的过滤框输入 <code>sessionid</code>，可以直接筛出这一行。</p>
 
@@ -220,11 +237,11 @@ _QISHUI = _page("""
 <li>退出登录、换设备、长时间不活跃后，旧串会失效，需要重新复制一次。</li>
 <li><b>输入即保存</b>：在输入框里改完内容，约 0.7 秒后自动写入配置；直接关窗口也不会丢，下次打开会自动回填。
   保存位置在窗口底部固定写着（程序目录的 <code>config.json</code>，字段名 <code>qishui_sessionid</code>）。</li>
-<li>搜索返回 <b>「空响应」</b>不是串填错了：汽水搜索接口除了登录态还要 App 风控签名（<code>X-Helios</code> / <code>X-Medusa</code>），
-  内置签名会过期。此时有两条路：<b>①</b> 用搜索窗口的 <b>「链接下载」</b> 粘分享链接（不依赖签名，最稳、还能带歌词）；
-  <b>②</b> 在凭证窗口勾选 <b>进阶：自定义风控签名</b>，把浏览器 F12 里 <code>api.qishui.com</code> 请求头中较新的
-  <code>X-Helios</code> / <code>X-Medusa</code> 粘进去再试。</li>
-<li>怎么取签名：在已登录的汽水网页版按 F12 → Network → 过滤 <code>search/track</code> → 点开该请求 → Request Headers 里复制这两个头的值（都是 Base64 串，很长）。</li>
+<li>搜索返回 <b>「空响应」</b>并不说明串填错了：如本节开头所述，汽水搜索要 App 逐请求签名，
+  内置固定签名会被服务端拒绝，所以换多新的 sessionid 结果都一样。
+  <b>正确做法</b>：用搜索窗口的 <b>「链接下载」</b> 粘分享链接 / 整段分享文案（支持一次多行批量下载，不依赖签名，最稳）。</li>
+<li>进阶里的 <code>X-Helios</code> / <code>X-Medusa</code>：如果你能从 F12（过滤 <code>search/track</code>）里复制到<b>当前请求</b>的这两个头，
+  粘进来短时间可能可用；但它们通常是逐请求生成的，几分钟到几小时后又会失效，<b>不是长期方案</b>。</li>
 <li>凭证以明文存在 <code>config.json</code> 里，别把这个文件传到公开仓库或发给他人。</li>
 </ul>
 """)
@@ -232,10 +249,13 @@ _QISHUI = _page("""
 _FAQ = _page("""
 <p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">搜索一直是 0 首</p>
 <ul>
-<li>汽水：先确认已填 sessionid 并「测试搜索」通过；仍提示「空响应」说明是签名过期/网络被限（与 sessionid 无关）。<br>
-程序会弹窗让你二选一：<b>改用酷狗搜同名歌曲</b>，或 <b>链接下载</b> 粘分享链接（实测可用，含封面/歌词/时长）。</li>
+<li>汽水：这是签名限制（不是 sessionid 问题，详见「汽水凭证」页）。程序会弹窗让你二选一：
+  <b>链接下载</b>（粘分享文案，支持多行批量，实测可用，含歌词/时长）或 <b>改用酷我搜同名歌曲</b>。</li>
 <li>网易云 / 酷狗 / QQ音乐：换个关键词（去掉「DJ版」「现场版」等后缀），或检查网络。</li>
 </ul>
+<p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">搜索列表的列太窄/太宽，能调吗</p>
+<p>能。拖动列头上的分隔线即可左右调宽（歌曲 / 歌手 / 专辑三列都可以），<b>双击</b>分隔线按内容自适应；
+宽度会记住。内容比窗口宽时，表格底部会自动出现横向滚动条。右键 → 列宽 里也能一键恢复。</p>
 <p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">提示「需付费 / 会员」</p>
 <p>平台版权限制，客户端无法绕过。建议换平台搜同名歌曲，或找纯音乐 / 翻唱版本。</p>
 <p style="margin:20px 0 8px 0; color:#f5c2e7; font-size:14px; font-weight:bold;">点播放没声音、曲目时长显示 0:00</p>
