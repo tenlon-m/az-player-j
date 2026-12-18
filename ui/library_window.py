@@ -126,6 +126,7 @@ class _ScanThread(QThread):
 
 class LibraryWindow(QWidget):
     play_requested = Signal(str, list, int)
+    batch_lyric_requested = Signal()
 
     def __init__(self):
         super().__init__()
@@ -726,6 +727,8 @@ class LibraryWindow(QWidget):
         menu.addSeparator()
         act_open = menu.addAction("打开所在文件夹")
         act_open.triggered.connect(self._open_folder)
+        act_batch = menu.addAction("🎤 批量补齐缺失歌词…")
+        act_batch.triggered.connect(self.batch_lyric_requested.emit)
         menu.addSeparator()
         m_col = menu.addMenu("列宽")
         m_col.addAction("歌曲列自适应内容", self._fit_title_column)

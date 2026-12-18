@@ -167,6 +167,45 @@ def rank_candidates(title, artist, duration=0, platforms=("netease", "kugou", "q
     return out[:limit], "；".join(errors)
 
 
+def fetch_lyric_for(audio_path, title="", artist="", min_score=0.8):
+    """搜索并写入同名 .lrc。返回 (是否成功, 说明文字)。
+
+    说明文字在成功时形如「网易云《起风了》 100%」，失败时写明原因（最佳匹配不足 / 无可用时间轴）。
+    """
+    meta = local_meta(audio_path, title, artist)
+    cands, err = rank_candidates(
+        meta["title"], meta["artist"], meta["duration"], alt_title=meta["file_title"]
+    )
+    if not cands:
+        return False, "未搜到候选歌词" + (f"（{err}）" if err else "")
+    best = cands[0]
+    if best["score"] < min_score:
+        return False, (
+            f"最佳匹配仅 {int(best['score'] * 100)}%"
+            f"（{best.get('title', '')} - {best.get('artist', '')}）"
+        )
+    # 前几名匹配度常并列（同曲多版本/多平台），逐条取歌词，第一条有完整时间轴的采用。
+    # 平台侧偶发空响应（限流），整轮失败后再退避重试一轮。
+    for attempt in range(2):
+        for cand in cands[:5]:
+            if cand["score"] < min_score:
+                break
+            text = get_lyric(cand) or ""
+            if not is_useful(text):
+                time.sleep(0.4)
+                text = get_lyric(cand) or ""
+            if not is_useful(text):
+                continue
+            save_lyric(audio_path, text)
+            return True, (
+                f"{platform_name(cand.get('platform', ''))}《{cand.get('title', '')}》"
+                f" {int(cand['score'] * 100)}%"
+            )
+        if attempt == 0:
+            time.sleep(1.5)
+    return False, f"候选曲目都没有可用的时间轴歌词（最佳 {int(best['score'] * 100)}%）"
+
+
 class AutoLyricWorker(QThread):
     """换歌时后台找歌词：搜索 → 校验 → 写入同名 .lrc。"""
 
@@ -181,42 +220,53 @@ class AutoLyricWorker(QThread):
 
     def run(self):
         try:
-            meta = local_meta(self._path, self._title, self._artist)
-            cands, _err = rank_candidates(
-                meta["title"], meta["artist"], meta["duration"], alt_title=meta["file_title"]
-            )
-            if not cands:
-                self.done.emit(self._path, False, "未搜到候选歌词")
-                return
-            best = cands[0]
-            if best["score"] < self._min_score:
-                self.done.emit(
-                    self._path, False,
-                    f"最佳匹配仅 {int(best['score'] * 100)}%（{best.get('title', '')} - "
-                    f"{best.get('artist', '')}），未自动使用",
-                )
-                return
-            # 前几名匹配度常并列（同曲多版本/多平台），逐条取歌词，第一条有完整时间轴的采用。
-            # 平台侧偶发空响应（限流），整轮失败后再退避重试一轮。
-            for attempt in range(2):
-                for cand in cands[:5]:
-                    if cand["score"] < self._min_score:
-                        break
-                    text = get_lyric(cand) or ""
-                    if not is_useful(text):
-                        time.sleep(0.4)
-                        text = get_lyric(cand) or ""
-                    if not is_useful(text):
-                        continue
-                    save_lyric(self._path, text)
-                    self.done.emit(
-                        self._path, True,
-                        f"{platform_name(cand.get('platform', ''))}《{cand.get('title', '')}》"
-                        f" {int(cand['score'] * 100)}%",
-                    )
-                    return
-                if attempt == 0:
-                    time.sleep(1.5)
-            self.done.emit(self._path, False, "候选曲目都没有可用的时间轴歌词（可能被平台限流，稍后可在菜单里重试）")
+            ok, message = fetch_lyric_for(self._path, self._title, self._artist, self._min_score)
+            self.done.emit(self._path, ok, message)
         except Exception as exc:
             self.done.emit(self._path, False, f"歌词下载异常：{exc}")
+
+
+class BatchLyricWorker(QThread):
+    """批量补齐：逐首搜索并写入 .lrc，跳过已有歌词的，收集失败清单。"""
+
+    progress = Signal(int, int, str)       # 当前第几首, 总数, 歌名
+    item_done = Signal(str, bool, str)     # 路径, 成功?, 说明
+    finished_all = Signal(int, int, list)  # 补全数, 失败数, 失败项 [{path,title,reason}]
+
+    def __init__(self, songs, min_score=0.8):
+        super().__init__()
+        self._songs = list(songs or [])
+        self._min_score = min_score
+        self._stop = False
+
+    def cancel(self):
+        self._stop = True
+
+    def run(self):
+        total = len(self._songs)
+        ok_count = 0
+        failures = []
+        for index, song in enumerate(self._songs, 1):
+            if self._stop:
+                break
+            path = song.get("path") or ""
+            title = song.get("title") or os.path.splitext(os.path.basename(path))[0]
+            artist = song.get("artist") or ""
+            self.progress.emit(index, total, title)
+            if not path or not os.path.exists(path):
+                failures.append({"path": path, "title": title, "reason": "文件不存在"})
+                self.item_done.emit(path, False, "文件不存在")
+                continue
+            if find_lyric(path):
+                continue
+            try:
+                ok, message = fetch_lyric_for(path, title, artist, self._min_score)
+            except Exception as exc:
+                ok, message = False, f"处理异常：{exc}"
+            if ok:
+                ok_count += 1
+            else:
+                failures.append({"path": path, "title": title, "reason": message})
+            self.item_done.emit(path, ok, message)
+            time.sleep(0.15)
+        self.finished_all.emit(ok_count, len(failures), failures)

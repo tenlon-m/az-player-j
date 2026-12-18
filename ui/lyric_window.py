@@ -83,6 +83,7 @@ class KaraokeLabel(QWidget):
 
 class LyricWindow(QWidget):
     search_lyric_requested = Signal()
+    batch_lyric_requested = Signal()
     auto_lyric_toggled = Signal(bool)
 
     def __init__(self, player):
@@ -210,6 +211,8 @@ class LyricWindow(QWidget):
         m_lyric = menu.addMenu("🎤 歌词")
         act_search = m_lyric.addAction("搜索 / 更换歌词…")
         act_search.triggered.connect(self.search_lyric_requested.emit)
+        act_batch = m_lyric.addAction("批量补齐整个曲库的歌词…")
+        act_batch.triggered.connect(self.batch_lyric_requested.emit)
         act_auto = m_lyric.addAction("自动下载缺失歌词")
         act_auto.setCheckable(True)
         act_auto.setChecked(bool(Config.get("auto_lyric", True)))

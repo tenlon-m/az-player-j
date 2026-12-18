@@ -36,6 +36,7 @@ from ui.appicon import make_app_icon
 from ui.lyric_window import LyricWindow
 from ui.library_window import LibraryWindow
 from ui.lyric_dialog import LyricDialog
+from ui.lyric_batch import BatchLyricDialog
 from ui.search_dialog import SearchDialog
 
 
@@ -104,11 +105,13 @@ class MainWindow(QWidget):
 
         self._lyric_window = LyricWindow(self.player)
         self._lyric_window.search_lyric_requested.connect(self._show_lyric_search)
+        self._lyric_window.batch_lyric_requested.connect(self._show_batch_lyric)
         self._lyric_window.auto_lyric_toggled.connect(
             lambda on: Config.set("auto_lyric", bool(on))
         )
         self._library_window = LibraryWindow()
         self._library_window.play_requested.connect(self._on_library_play)
+        self._library_window.batch_lyric_requested.connect(self._show_batch_lyric)
         self._video_window = None
         self.setAcceptDrops(True)
 
@@ -260,6 +263,7 @@ class MainWindow(QWidget):
         menu.addAction("🔍 搜索下载", self._show_search)
         menu.addAction("🎬 打开视频…", self._open_video)
         menu.addAction("🎤 搜索歌词", self._show_lyric_search)
+        menu.addAction("🎤 批量补齐缺失歌词…", self._show_batch_lyric)
         self._act_lyric = menu.addAction("🎤 歌词窗口")
         self._act_lyric.setCheckable(True)
         self._act_lyric.triggered.connect(self._toggle_lyric)
@@ -729,6 +733,40 @@ QPushButton:pressed { background: rgba(88, 91, 112, 1.0); }
                     "歌词已更新", os.path.basename(dlg.saved_path),
                     QSystemTrayIcon.MessageIcon.Information, 2500,
                 )
+
+    def _show_batch_lyric(self):
+        """批量补齐整个曲库中缺 .lrc 的歌曲。"""
+        songs = Config.get("library_songs", []) or []
+        if not songs:
+            QMessageBox.information(self, "批量补齐歌词", "曲库还是空的，先在曲库窗口里扫描或添加歌曲。")
+            return
+        missing = []
+        for s in songs:
+            path = s.get("path") or ""
+            if not path or not os.path.exists(path):
+                continue
+            if lf.find_lyric(path):
+                continue
+            missing.append({"path": path, "title": s.get("title") or "", "artist": s.get("artist") or ""})
+        if not missing:
+            QMessageBox.information(
+                self, "批量补齐歌词",
+                f"曲库里有歌词的共 {len(songs)} 首，全部已带 .lrc 歌词文件，无需补齐。",
+            )
+            return
+        dlg = BatchLyricDialog(self, missing, min_score=0.8)
+        dlg.lyric_updated.connect(self._on_batch_lyric_updated)
+        dlg.start()
+        dlg.exec()
+        if self._tray.isVisible():
+            self._tray.showMessage(
+                "批量补齐歌词", f"本次补全 {dlg._ok} 首，失败 {len(dlg._failures)} 首",
+                QSystemTrayIcon.MessageIcon.Information, 3000,
+            )
+
+    def _on_batch_lyric_updated(self, path):
+        if path and path == self.player.current_file():
+            self._load_lyric(path)
 
     def _download(self, item):
         self._set_title(f"⬇{item.get('title', '')}")
