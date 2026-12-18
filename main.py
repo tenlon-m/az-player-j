@@ -94,6 +94,7 @@ def main():
     app.setApplicationName("Az-Player-J")
     app.setWindowIcon(make_app_icon(256))  # 任务栏 / Alt+Tab 统一图标
     # 悬停提示（tooltip）统一放大字号，默认 9pt 太小看不清
+    # QMessageBox 也统一按深色底 + 浅色字，否则主窗口的浅色字会落到系统浅色弹窗上，糊成一片
     app.setStyleSheet("""
 QToolTip {
     color: #cdd6f4;
@@ -102,6 +103,50 @@ QToolTip {
     padding: 5px 8px;
     font-family: "Microsoft YaHei";
     font-size: 14px;
+}
+QMessageBox {
+    background-color: #1e1e2e;
+}
+QMessageBox QLabel {
+    color: #e4e8f5;
+    font-family: "Microsoft YaHei";
+    font-size: 13px;
+    background: transparent;
+}
+QMessageBox QLabel#qt_msgbox_label {
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: bold;
+}
+QMessageBox QLabel#qt_msgbox_informativelabel {
+    color: #b8c4dc;
+    font-size: 13px;
+}
+QMessageBox QTextEdit {
+    background-color: #11111b;
+    color: #cdd6f4;
+    border: 1px solid #45475a;
+}
+QMessageBox QPushButton {
+    background-color: #313244;
+    color: #e4e8f5;
+    border: 1px solid #45475a;
+    border-radius: 5px;
+    padding: 5px 18px;
+    min-width: 76px;
+    font-family: "Microsoft YaHei";
+    font-size: 13px;
+}
+QMessageBox QPushButton:hover {
+    background-color: #45475a;
+    border-color: #89b4fa;
+    color: #ffffff;
+}
+QMessageBox QPushButton:default {
+    border: 1px solid #89b4fa;
+}
+QMessageBox QPushButton:pressed {
+    background-color: #585b70;
 }
 """)
     app.setQuitOnLastWindowClosed(False)

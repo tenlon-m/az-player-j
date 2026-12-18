@@ -8,7 +8,7 @@ import requests
 
 from core import logger
 
-__version__ = "1.6.0"
+__version__ = "1.6.1"
 REPO = "tenlon-m/az-player-j"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 PAGE = f"https://github.com/{REPO}/releases/latest"
